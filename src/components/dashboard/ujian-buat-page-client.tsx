@@ -34,7 +34,8 @@ interface SoalItem {
   pertanyaan: string
   bobotNilai: number
   gambarSoal?: string // Path file gambar di Supabase Storage (soal-ujian/)
-  gambarSoalPreview?: string // Signed URL untuk preview
+  gambarSoalPreview?: string // Signed URL atau Object URL untuk preview
+  fileGambar?: File // Berkas lokal jika belum di-upload ke Supabase
   opsi: OpsiItem[]
 }
 
@@ -48,6 +49,7 @@ export default function BuatUjianPage() {
   const { user } = useDashboard()
   const [loading, setLoading] = React.useState(false)
   const [loadingEdit, setLoadingEdit] = React.useState(isEditMode)
+  const [ujianStatus, setUjianStatus] = React.useState<string | null>(null)
 
   // Step state
   const [step, setStep] = React.useState<1 | 2>(1)
@@ -159,12 +161,82 @@ export default function BuatUjianPage() {
     )
   }
 
+  const addOpsi = (soalIdx: number) => {
+    setSoalList((prev) =>
+      prev.map((s, idx) => {
+        if (idx !== soalIdx) return s
+        if (s.opsi.length >= 5) return s
+        return {
+          ...s,
+          opsi: [...s.opsi, { teks: "", benar: false }],
+        }
+      })
+    )
+  }
+
+  const removeOpsi = (soalIdx: number, opsiIdx: number) => {
+    setSoalList((prev) =>
+      prev.map((s, idx) => {
+        if (idx !== soalIdx) return s
+        if (s.opsi.length <= 2) {
+          toast({ variant: "destructive", title: "Minimal 2 pilihan jawaban" })
+          return s
+        }
+        const wasBenar = s.opsi[opsiIdx]?.benar
+        const newOpsi = s.opsi.filter((_, oIdx) => oIdx !== opsiIdx)
+        if (wasBenar && newOpsi.length > 0) {
+          newOpsi[0].benar = true
+        }
+        return { ...s, opsi: newOpsi }
+      })
+    )
+  }
+
   // --- Gambar Soal: Upload & Hapus ---
   const handleUploadGambarSoal = async (soalIdx: number, file: File) => {
-    if (!ujianIdRef.current) {
-      toast({ variant: "destructive", title: "Simpan ujian terlebih dahulu sebelum menambah gambar." })
+    // Validasi dasar berkas di klien
+    if (file.size > 5 * 1024 * 1024) {
+      toast({ variant: "destructive", title: "Ukuran gambar maksimal 5 MB" })
       return
     }
+    const allowed = ["image/jpeg", "image/png", "image/webp"]
+    if (!allowed.includes(file.type)) {
+      toast({ variant: "destructive", title: "Format gambar harus JPG, PNG, atau WEBP" })
+      return
+    }
+
+    // Bila belum disimpan ke draft (belum ada ujianId di database):
+    // Kita simpan File di state lokal dan tampilkan pratinjau instan via URL.createObjectURL.
+    // Berkas akan diunggah otomatis saat guru menekan Simpan Draft atau Terbitkan.
+    if (!ujianIdRef.current) {
+      const prevPreview = soalList[soalIdx].gambarSoalPreview
+      if (prevPreview?.startsWith("blob:")) {
+        try {
+          URL.revokeObjectURL(prevPreview)
+        } catch {}
+      }
+      const previewUrl = URL.createObjectURL(file)
+      setSoalList((prev) =>
+        prev.map((s, idx) =>
+          idx === soalIdx
+            ? {
+                ...s,
+                fileGambar: file,
+                gambarSoalPreview: previewUrl,
+                gambarSoal: undefined,
+              }
+            : s
+        )
+      )
+      toast({
+        title: "Gambar berhasil dipilih",
+        description: "Pratinjau aktif. Gambar akan otomatis diunggah ke server saat ujian disimpan/diterbitkan.",
+      })
+      return
+    }
+
+    // Bila sudah ada ujianId (sudah draft tersimpan atau mode edit):
+    // Langsung unggah ke Supabase Storage
     const prevGambar = soalList[soalIdx].gambarSoal
     setUploadingGambarIdx(soalIdx)
     try {
@@ -183,7 +255,12 @@ export default function BuatUjianPage() {
       setSoalList((prev) =>
         prev.map((s, idx) =>
           idx === soalIdx
-            ? { ...s, gambarSoal: uploaded.url, gambarSoalPreview: uploaded.previewUrl || undefined }
+            ? {
+                ...s,
+                fileGambar: undefined,
+                gambarSoal: uploaded.url,
+                gambarSoalPreview: uploaded.previewUrl || undefined,
+              }
             : s
         )
       )
@@ -196,17 +273,45 @@ export default function BuatUjianPage() {
   }
 
   const handleHapusGambarSoal = async (soalIdx: number) => {
-    const gambar = soalList[soalIdx].gambarSoal
-    if (!gambar) return
-    try {
-      await deleteGambarSoal(gambar)
-    } catch {
-      // Best-effort: lanjutkan reset UI meskipun hapus server gagal
+    const s = soalList[soalIdx]
+    if (s.gambarSoalPreview?.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(s.gambarSoalPreview)
+      } catch {}
+    }
+    if (s.gambarSoal) {
+      try {
+        await deleteGambarSoal(s.gambarSoal)
+      } catch {
+        // Best-effort
+      }
     }
     setSoalList((prev) =>
-      prev.map((s, idx) => (idx === soalIdx ? { ...s, gambarSoal: undefined } : s))
+      prev.map((item, idx) =>
+        idx === soalIdx
+          ? {
+              ...item,
+              fileGambar: undefined,
+              gambarSoal: undefined,
+              gambarSoalPreview: undefined,
+            }
+          : item
+      )
     )
   }
+
+  // Bersihkan Object URL lokal saat komponen unmount untuk cegah memory leak
+  React.useEffect(() => {
+    return () => {
+      soalList.forEach((s) => {
+        if (s.gambarSoalPreview?.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(s.gambarSoalPreview)
+          } catch {}
+        }
+      })
+    }
+  }, [soalList])
 
   // Fetch existing ujian data when in edit mode
   React.useEffect(() => {
@@ -234,6 +339,7 @@ export default function BuatUjianPage() {
           durasiMenit: number
           waktuMulai: string
           waktuSelesai: string
+          status?: string
           jenisUjian?: "ULANGAN_HARIAN" | "UJIAN_TENGAH_SEMESTER" | "UJIAN_SEMESTER"
           inputManual?: boolean
           soal: {
@@ -255,6 +361,7 @@ export default function BuatUjianPage() {
         setDurasi(String(data.durasiMenit))
         setWaktuMulai(toDatetimeLocalValue(data.waktuMulai))
         setWaktuSelesai(toDatetimeLocalValue(data.waktuSelesai))
+        if (data.status) setUjianStatus(data.status)
         if (data.jenisUjian) setJenisUjian(data.jenisUjian)
         if (data.inputManual) setInputManual(true)
         if (data.soal.length > 0) {
@@ -296,9 +403,101 @@ export default function BuatUjianPage() {
   }, [])
 
   const handleSaveUjian = async (publish: boolean = false) => {
-    if (!judul.trim()) {
-      toast({ variant: "destructive", title: "Judul ujian wajib diisi!" })
+    // 1. Validasi Metadata Ujian (Langkah 1)
+    if (!judul.trim() || judul.trim().length < 3) {
+      toast({
+        variant: "destructive",
+        title: "Judul Ujian Belum Valid",
+        description: "Judul ujian wajib diisi minimal 3 karakter.",
+      })
+      setStep(1)
       return
+    }
+
+    if (!kelasId) {
+      toast({
+        variant: "destructive",
+        title: "Kelas Belum Dipilih",
+        description: "Silakan pilih kelas terlebih dahulu di langkah 1.",
+      })
+      setStep(1)
+      return
+    }
+
+    if (!mapel) {
+      toast({
+        variant: "destructive",
+        title: "Mata Pelajaran Belum Dipilih",
+        description: "Silakan pilih mata pelajaran terlebih dahulu di langkah 1.",
+      })
+      setStep(1)
+      return
+    }
+
+    if (!periodeAjaranId) {
+      toast({
+        variant: "destructive",
+        title: "Periode Ajaran Tidak Ditemukan",
+        description: "Periode ajaran aktif belum termuat atau tidak tersedia.",
+      })
+      setStep(1)
+      return
+    }
+
+    if (waktuMulai && waktuSelesai) {
+      if (new Date(waktuSelesai) <= new Date(waktuMulai)) {
+        toast({
+          variant: "destructive",
+          title: "Batas Waktu Tidak Valid",
+          description: "Waktu selesai harus lebih akhir dari waktu mulai.",
+        })
+        setStep(1)
+        return
+      }
+    }
+
+    // 2. Validasi Soal (bila bukan input manual offline)
+    if (!inputManual) {
+      if (publish && soalList.length === 0) {
+        toast({
+          variant: "destructive",
+          title: "Belum Ada Soal",
+          description: "Tambahkan minimal 1 butir soal sebelum menerbitkan ujian.",
+        })
+        return
+      }
+
+      for (const s of soalList) {
+        if (!s.pertanyaan.trim() || s.pertanyaan.trim().length < 3) {
+          toast({
+            variant: "destructive",
+            title: `Soal #${s.nomor} Belum Lengkap`,
+            description: "Pertanyaan soal wajib diisi minimal 3 karakter.",
+          })
+          return
+        }
+
+        if (s.tipe === "PILIHAN_GANDA") {
+          const filledOpsi = s.opsi.filter((o) => o.teks.trim().length > 0)
+          if (filledOpsi.length < 2) {
+            toast({
+              variant: "destructive",
+              title: `Soal #${s.nomor} Belum Lengkap`,
+              description: "Pilihan ganda harus memiliki minimal 2 pilihan jawaban yang terisi.",
+            })
+            return
+          }
+          const hasKunci = filledOpsi.some((o) => o.benar)
+          if (!hasKunci) {
+            toast({
+              variant: "destructive",
+              title: `Kunci Jawaban Soal #${s.nomor} Belum Dipilih`,
+              description: "Klik tombol huruf pilihan jawaban yang benar untuk menentukan kunci jawaban.",
+            })
+            return
+          }
+        }
+      }
     }
 
     setLoading(true)
@@ -328,6 +527,7 @@ export default function BuatUjianPage() {
             title: "Gagal Memperbarui Ujian",
             description: result.message || "Terjadi kesalahan saat memperbarui ujian.",
           })
+          setLoading(false)
           return
         }
         ujianId = ujianIdRef.current
@@ -342,7 +542,9 @@ export default function BuatUjianPage() {
           targetGender,
           durasiMenit: parseInt(durasi) || 60,
           waktuMulai: waktuMulai ? new Date(waktuMulai).toISOString() : new Date().toISOString(),
-          waktuSelesai: waktuSelesai ? new Date(waktuSelesai).toISOString() : new Date(Date.now() + 86400000).toISOString(),
+          waktuSelesai: waktuSelesai
+            ? new Date(waktuSelesai).toISOString()
+            : new Date(Date.now() + 86400000).toISOString(),
           jenisUjian,
           inputManual,
         })
@@ -353,33 +555,65 @@ export default function BuatUjianPage() {
             title: "Gagal Membuat Ujian",
             description: result.message || "Terjadi kesalahan saat membuat ujian.",
           })
+          setStep(1)
+          setLoading(false)
           return
         }
         ujianId = result.data.ujianId
         ujianIdRef.current = ujianId
       }
 
-      // Step 2: Save each soal
-      const failedSoal: number[] = []
+      // Step 2: Unggah gambar lokal yang belum terunggah ke Supabase Storage
+      for (let i = 0; i < soalList.length; i++) {
+        const s = soalList[i]
+        if (s.fileGambar) {
+          try {
+            const formData = new FormData()
+            formData.append("ujianId", ujianId)
+            formData.append("file", s.fileGambar)
+            const upResult = await uploadGambarSoal(formData)
+            if (upResult.success && upResult.data?.url) {
+              s.gambarSoal = upResult.data.url
+              s.fileGambar = undefined
+            } else {
+              toast({
+                variant: "destructive",
+                title: `Gagal Mengunggah Gambar Soal #${s.nomor}`,
+                description: upResult.message || "Gambar tidak dapat diunggah ke storage.",
+              })
+            }
+          } catch {
+            console.error(`Gagal upload gambar soal ${s.nomor}`)
+          }
+        }
+      }
+
+      // Step 3: Simpan butir-butir soal ke database
+      const failedSoal: { nomor: number; reason: string }[] = []
       const savedSoal: number[] = []
 
       for (const soal of soalList) {
         try {
+          // Bersihkan opsi: hanya ambil yang memiliki teks terisi
+          const validOpsi = soal.tipe === "PILIHAN_GANDA"
+            ? soal.opsi
+                .filter((o) => o.teks.trim().length > 0)
+                .map((o, idx) => ({
+                  label: ["A", "B", "C", "D", "E"][idx] || String.fromCharCode(65 + idx),
+                  teks: o.teks.trim(),
+                  benar: o.benar,
+                }))
+            : undefined
+
           const soalPayload = {
             ujianId,
             nomorSoal: soal.nomor,
-            pertanyaan: soal.pertanyaan,
+            pertanyaan: soal.pertanyaan.trim(),
             tipe: soal.tipe,
             bobot: soal.bobotNilai,
-            kunciEsai: soal.tipe === "ESAI" ? soal.opsi[0]?.teks || undefined : undefined,
+            kunciEsai: soal.tipe === "ESAI" ? soal.opsi[0]?.teks?.trim() || undefined : undefined,
             gambarUrl: soal.gambarSoal || undefined,
-            opsi: soal.tipe === "PILIHAN_GANDA"
-              ? soal.opsi.map((o, idx) => ({
-                  label: ["A", "B", "C", "D", "E"][idx] || String.fromCharCode(65 + idx),
-                  teks: o.teks,
-                  benar: o.benar,
-                }))
-              : undefined,
+            opsi: validOpsi,
           }
 
           const soalResult = await addOrUpdateSoalUjian(soalPayload)
@@ -387,31 +621,47 @@ export default function BuatUjianPage() {
           if (soalResult.success) {
             savedSoal.push(soal.nomor)
           } else {
-            failedSoal.push(soal.nomor)
+            failedSoal.push({
+              nomor: soal.nomor,
+              reason: soalResult.message || "Data soal tidak valid",
+            })
           }
         } catch {
-          failedSoal.push(soal.nomor)
+          failedSoal.push({ nomor: soal.nomor, reason: "Gagal memproses simpan soal" })
         }
       }
 
-      // Step 3: Report results
+      // Step 4: Laporkan hasil simpan soal
       if (failedSoal.length > 0) {
+        const errorDetails = failedSoal
+          .map((f) => `Soal #${f.nomor}: ${f.reason}`)
+          .join(", ")
+
         toast({
           variant: "destructive",
           title: `${failedSoal.length} Soal Gagal Disimpan!`,
-          description: `Soal nomor ${failedSoal.join(", ")} gagal disimpan. Soal ${savedSoal.length > 0 ? `${savedSoal.join(", ")} berhasil.` : ""}`,
+          description: errorDetails,
         })
-        if (savedSoal.length === 0) {
-          // All failed — don't redirect, let user fix
+
+        if (savedSoal.length === 0 && !inputManual) {
+          // Jika semua soal gagal, biarkan guru memperbaikinya di halaman ini
           setLoading(false)
           return
         }
       }
 
-      // Step 3: If creating & user chose "Publish", set status ke PUBLISHED
-      // (untuk ujian input manual, boleh publish walau tanpa soal).
+      // Step 5: Jika memilih "Publikasikan", ubah status ke PUBLISHED
       if (publish && !isEditMode && (savedSoal.length > 0 || inputManual)) {
-        await updateUjian(ujianId, { status: "PUBLISHED" })
+        const pubResult = await updateUjian(ujianId, { status: "PUBLISHED" })
+        if (!pubResult.success) {
+          toast({
+            variant: "destructive",
+            title: "Ujian Disimpan tapi Gagal Dipublikasikan",
+            description: pubResult.message || "Gagal mengubah status ujian ke Published.",
+          })
+          router.push("/dashboard/ujian")
+          return
+        }
       }
 
       toast({
@@ -426,7 +676,7 @@ export default function BuatUjianPage() {
       toast({
         variant: "destructive",
         title: "Gagal Menyimpan Ujian",
-        description: "Terjadi kesalahan saat menyimpan data ujian.",
+        description: "Terjadi kesalahan sistem saat menyimpan data ujian.",
       })
     } finally {
       setLoading(false)
@@ -473,6 +723,18 @@ export default function BuatUjianPage() {
           </p>
         </div>
       </div>
+
+      {isEditMode && ujianStatus === "PUBLISHED" && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm flex items-start gap-3 shadow-sm">
+          <span className="text-xl shrink-0 mt-0.5">⚠️</span>
+          <div>
+            <span className="font-bold block text-amber-950">Ujian Ini Sudah Dipublikasikan</span>
+            <span className="text-xs text-amber-800 leading-relaxed block mt-0.5">
+              Ujian yang berstatus PUBLISHED tidak dapat diubah lagi butir soalnya demi menjaga integritas nilai dan pengerjaan santri. Anda hanya dapat mengubah informasi umum ujian (jadwal, durasi, petunjuk).
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Step 1: Form Detail Ujian */}
       {step === 1 && (
@@ -670,9 +932,39 @@ export default function BuatUjianPage() {
               <Button
                 type="button"
                 onClick={() => {
-                  if (!judul.trim()) {
-                    toast({ variant: "destructive", title: "Harap isi judul ujian terlebih dahulu." })
+                  if (!judul.trim() || judul.trim().length < 3) {
+                    toast({
+                      variant: "destructive",
+                      title: "Judul Belum Valid",
+                      description: "Harap isi judul ujian minimal 3 karakter terlebih dahulu.",
+                    })
                     return
+                  }
+                  if (!kelasId) {
+                    toast({
+                      variant: "destructive",
+                      title: "Kelas Wajib Dipilih",
+                      description: "Silakan pilih kelas terlebih dahulu sebelum membuat soal.",
+                    })
+                    return
+                  }
+                  if (!mapel) {
+                    toast({
+                      variant: "destructive",
+                      title: "Mata Pelajaran Wajib Dipilih",
+                      description: "Silakan pilih mata pelajaran terlebih dahulu sebelum membuat soal.",
+                    })
+                    return
+                  }
+                  if (waktuMulai && waktuSelesai) {
+                    if (new Date(waktuSelesai) <= new Date(waktuMulai)) {
+                      toast({
+                        variant: "destructive",
+                        title: "Batas Waktu Tidak Valid",
+                        description: "Waktu selesai harus lebih akhir dari waktu mulai.",
+                      })
+                      return
+                    }
                   }
                   setStep(2)
                 }}
@@ -738,20 +1030,19 @@ export default function BuatUjianPage() {
 
                   {/* Gambar Soal */}
                   <div className="space-y-2">
-                    {soal.gambarSoal && soal.gambarSoalPreview && (
+                    {soal.gambarSoalPreview && (
                       <div className="relative group w-full max-w-md">
-                        <Image
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
                           src={soal.gambarSoalPreview}
                           alt={`Gambar soal ${soal.nomor}`}
-                          width={600}
-                          height={400}
-                          className="w-full h-auto max-h-60 object-contain rounded-xl border border-slate-200"
+                          className="w-full h-auto max-h-60 object-contain rounded-xl border border-slate-200 bg-slate-50"
                         />
                         <button
                           type="button"
                           onClick={() => handleHapusGambarSoal(sIdx)}
                           disabled={uploadingGambarIdx === sIdx}
-                          className="absolute top-2 right-2 bg-white/90 hover:bg-red-50 text-red-500 rounded-full p-1.5 shadow-sm opacity-0 group-hover:opacity-100 transition-opacity"
+                          className="absolute top-2 right-2 bg-white/95 hover:bg-red-50 text-red-500 rounded-full p-1.5 shadow-md transition-opacity"
                           title="Hapus gambar"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -772,7 +1063,7 @@ export default function BuatUjianPage() {
                         ) : (
                           <ImageIcon className="h-3.5 w-3.5" />
                         )}
-                        {soal.gambarSoal ? "Ganti Gambar" : "Tambah Gambar"}
+                        {soal.gambarSoalPreview ? "Ganti Gambar" : "Tambah Gambar"}
                       </label>
                       <input
                         id={`gambar-soal-${sIdx}`}
@@ -796,7 +1087,7 @@ export default function BuatUjianPage() {
                   {soal.tipe === "PILIHAN_GANDA" && (
                     <div className="space-y-2.5 pt-2">
                       <label className="text-xs font-semibold text-slate-600 block">
-                        Pilihan Jawaban (Pilih radio button untuk menandai kunci jawaban yang benar):
+                        Pilihan Jawaban (Klik huruf untuk menandai kunci jawaban yang benar):
                       </label>
                       {soal.opsi.map((opsi, oIdx) => {
                         const labelChar = ["A", "B", "C", "D", "E"][oIdx]
@@ -832,9 +1123,33 @@ export default function BuatUjianPage() {
                                 Kunci Benar
                               </span>
                             )}
+                            {soal.opsi.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() => removeOpsi(sIdx, oIdx)}
+                                className="p-1 text-slate-400 hover:text-red-500 rounded-lg hover:bg-red-50 transition-colors shrink-0"
+                                title="Hapus opsi ini"
+                              >
+                                <X className="h-4 w-4" />
+                              </button>
+                            )}
                           </div>
                         )
                       })}
+                      {soal.opsi.length < 5 && (
+                        <div className="pt-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => addOpsi(sIdx)}
+                            className="text-xs text-yellow-700 hover:text-yellow-800 hover:bg-yellow-50 font-semibold h-8 px-2.5 rounded-lg"
+                          >
+                            <Plus className="h-3.5 w-3.5 mr-1" />
+                            Tambah Pilihan {["A", "B", "C", "D", "E"][soal.opsi.length]}
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   )}
 
