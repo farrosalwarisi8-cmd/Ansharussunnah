@@ -278,6 +278,72 @@ export function buildKredensialGuruEmail(params: {
 }
 
 /**
+ * Template email: Kredensial akun hasil DAFTAR MANUAL (admin).
+ * Pasangan email dari buildKredensialManualWhatsapp — dipakai agar kredensial
+ * sampai lewat dua kanal sekaligus, sama seperti alur pendaftaran publik.
+ */
+export function buildKredensialManualEmail(params: {
+  namaOrangTua: string
+  namaSiswa: string
+  kelasNama?: string | null
+  identitasLoginWali: string
+  passwordOrangTua?: string
+  emailSiswa: string
+  passwordSiswa: string
+}): string {
+  const namaOrangTua = escapeHtml(params.namaOrangTua)
+  const namaSiswa = escapeHtml(params.namaSiswa)
+  const kelasNama = params.kelasNama ? escapeHtml(params.kelasNama) : null
+  const identitasLoginWali = escapeHtml(params.identitasLoginWali)
+  const emailSiswa = escapeHtml(params.emailSiswa)
+  const passwordSiswa = escapeHtml(params.passwordSiswa)
+
+  const akunWali = params.passwordOrangTua
+    ? `<p style="margin: 2px 0;">Login: <code style="background: #dbeafe; padding: 2px 6px; border-radius: 4px;">${identitasLoginWali}</code></p>
+       <p style="margin: 2px 0;">Password: <code style="background: #dbeafe; padding: 2px 6px; border-radius: 4px;">${escapeHtml(params.passwordOrangTua)}</code></p>`
+    : `<p style="margin: 2px 0;">Login: <code style="background: #dbeafe; padding: 2px 6px; border-radius: 4px;">${identitasLoginWali}</code></p>
+       <p style="margin: 2px 0; color: #475569;">Akun wali sudah ada sebelumnya — gunakan password yang lama.</p>`
+
+  return `
+    <!DOCTYPE html>
+    <html lang="id">
+    <head><meta charset="UTF-8"></head>
+    <body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background: #f5f5f5;">
+      <div style="background: white; border-radius: 12px; padding: 30px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+        <h2 style="color: #1e40af; margin-top: 0;">Akun Santri Baru Dibuat</h2>
+        <p>Halo <strong>${namaOrangTua}</strong>,</p>
+        <p>Akun santri <strong>${namaSiswa}</strong>${kelasNama ? ` (${kelasNama})` : ""} telah didaftarkan oleh admin sekolah.</p>
+
+        <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
+
+        <h3 style="color: #333;">🔐 Informasi Akun Login</h3>
+
+        <div style="background: #eff6ff; border-radius: 8px; padding: 16px; margin: 12px 0;">
+          <p style="margin: 0 0 8px 0;"><strong>Akun Orang Tua:</strong></p>
+          ${akunWali}
+        </div>
+
+        <div style="background: #f0fdf4; border-radius: 8px; padding: 16px; margin: 12px 0;">
+          <p style="margin: 0 0 8px 0;"><strong>Akun Siswa:</strong></p>
+          <p style="margin: 2px 0;">Email: <code style="background: #dcfce7; padding: 2px 6px; border-radius: 4px;">${emailSiswa}</code></p>
+          <p style="margin: 2px 0;">Password: <code style="background: #dcfce7; padding: 2px 6px; border-radius: 4px;">${passwordSiswa}</code></p>
+        </div>
+
+        <div style="background: #fef3c7; border-radius: 8px; padding: 16px; margin: 16px 0;">
+          <p style="margin: 0; color: #92400e;">⚠️ <strong>PENTING:</strong> Saat pertama kali login, password akan diminta diganti. Simpan informasi ini dengan aman dan jangan bagikan kepada siapa pun.</p>
+        </div>
+
+        <p style="color: #666; font-size: 13px; margin-top: 24px;">
+          Jika Anda tidak merasa mendaftarkan santri ini, segera hubungi admin sekolah.<br/>
+          <strong>Panitia Anshorussunnah</strong>
+        </p>
+      </div>
+    </body>
+    </html>
+  `
+}
+
+/**
  * Template email: Pemberitahuan role baru ditambahkan ke akun yang SUDAH ADA.
  * Dipakai saat email sudah punya akun di role lain dan role baru di-link
  * (reuse authId). TIDAK ada password baru yang digenerate/dikirim.
@@ -644,6 +710,50 @@ export function buildOtpEmail(params: {
         <div style="background: #fef2f2; border-radius: 8px; padding: 16px; margin: 16px 0;">
           <p style="margin: 0; color: #991b1b;">🚨 Jika Anda <strong>TIDAK</strong> meminta reset password, abaikan email ini. Seseorang mungkin mencoba mengakses akun Anda.</p>
         </div>
+      </div>
+    </body>
+    </html>
+  `
+}
+
+/**
+ * Template email: password berhasil diubah (notifikasi keamanan).
+ * Pasangan email dari buildPasswordDiubahWhatsapp — dikirim setelah password
+ * benar-benar tersimpan agar pemilik akun bisa mendeteksi penyalahgunaan.
+ */
+export function buildPasswordDiubahEmail(params: {
+  nama: string
+  identitasLogin: string
+  waktu: string
+}): string {
+  const nama = escapeHtml(params.nama)
+  const identitasLogin = escapeHtml(params.identitasLogin)
+  const waktu = escapeHtml(params.waktu)
+  return `
+    <!DOCTYPE html>
+    <html lang="id">
+    <head><meta charset="UTF-8"></head>
+    <body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background: #f5f5f5;">
+      <div style="background: white; border-radius: 12px; padding: 30px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+        <h2 style="color: #1e40af; margin-top: 0;">Password Berhasil Diubah</h2>
+        <p>Assalamu&rsquo;alaikum, <strong>${nama}</strong>,</p>
+        <p>Password akun LMS Anshorussunnah Anda <strong>berhasil diubah</strong>.</p>
+
+        <div style="background: #eff6ff; border-radius: 8px; padding: 16px; margin: 16px 0;">
+          <p style="margin: 2px 0;"><strong>Akun:</strong> ${identitasLogin}</p>
+          <p style="margin: 2px 0;"><strong>Waktu:</strong> ${waktu}</p>
+        </div>
+
+        <p style="color: #475569; font-size: 14px;">Semua sesi login lama sudah dikeluarkan, jadi Anda perlu login ulang memakai password baru.</p>
+
+        <div style="background: #fef2f2; border-radius: 8px; padding: 16px; margin: 16px 0;">
+          <p style="margin: 0; color: #991b1b;">⚠️ Jika Anda <strong>TIDAK</strong> melakukan perubahan ini, segera hubungi admin sekolah — akun Anda mungkin diakses pihak lain.</p>
+        </div>
+
+        <p style="color: #666; font-size: 13px; margin-top: 24px;">
+          Email ini dikirim otomatis sebagai notifikasi keamanan.<br/>
+          <strong>Panitia Anshorussunnah</strong>
+        </p>
       </div>
     </body>
     </html>

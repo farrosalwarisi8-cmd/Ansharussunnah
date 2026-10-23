@@ -253,16 +253,16 @@ export async function createAkunGuru(
       throw txError;
     }
 
-    // Kirim kredensial. Urutan kanal: WHATSAPP dulu (utama), email cadangan.
-    // Keduanya dikirim LANGSUNG ke provider dan ditunggu hasilnya agar admin
-    // menerima status jujur. Akun SUDAH tercommit — kegagalan notifikasi tidak
-    // membatalkan akun, hanya dilaporkan apa adanya (tanpa password di log).
-    let kanalTerkirim: "whatsapp" | "email" | null = null;
+    // Kirim kredensial KE DUA KANAL SEKALIGUS (paralel) bila keduanya tersedia.
+    // Akun SUDAH tercommit — kegagalan sebagian tidak membatalkan akun, hanya
+    // dilaporkan apa adanya (tanpa password di log).
+    const tugasKredensial: Array<Promise<void>> = [];
+    const kanalTerkirimSet = new Set<"whatsapp" | "email">();
     const errorNotifikasi: string[] = [];
 
     if (noHp) {
-      try {
-        const hasilWa = await sendKredensialGuruWhatsapp({
+      tugasKredensial.push(
+        sendKredensialGuruWhatsapp({
           noHp,
           nama,
           identitasLogin,
@@ -270,24 +270,27 @@ export async function createAkunGuru(
           password,
           // Satu akun guru hanya dikirimi satu kali, walau action diulang.
           idempotencyKey: `wa-kredensial-guru:${result.userId}`,
-        });
-        if (hasilWa.success) {
-          kanalTerkirim = "whatsapp";
-        } else {
-          errorNotifikasi.push(`WhatsApp: ${hasilWa.error}`);
-          console.error("WhatsApp kredensial guru gagal dikirim:", hasilWa.error);
-        }
-      } catch (err) {
-        errorNotifikasi.push(
-          `WhatsApp: ${err instanceof Error ? err.message : "gagal dikirim"}`,
-        );
-        console.error("Gagal mengirim WhatsApp kredensial guru:", err);
-      }
+        })
+          .then((hasilWa) => {
+            if (hasilWa.success) {
+              kanalTerkirimSet.add("whatsapp");
+            } else {
+              errorNotifikasi.push(`WhatsApp: ${hasilWa.error}`);
+              console.error("WhatsApp kredensial guru gagal dikirim:", hasilWa.error);
+            }
+          })
+          .catch((err) => {
+            errorNotifikasi.push(
+              `WhatsApp: ${err instanceof Error ? err.message : "gagal dikirim"}`,
+            );
+            console.error("Gagal mengirim WhatsApp kredensial guru:", err);
+          }),
+      );
     }
 
-    if (!kanalTerkirim && email) {
-      try {
-        const hasilEmail = await sendEmail({
+    if (email) {
+      tugasKredensial.push(
+        sendEmail({
           to: email,
           subject: "Akun Guru Baru — Anshorussunnah",
           html: buildKredensialGuruEmail({
@@ -295,19 +298,26 @@ export async function createAkunGuru(
             email,
             password,
           }),
-        });
-        if (hasilEmail.success) {
-          kanalTerkirim = "email";
-        } else {
-          errorNotifikasi.push(`Email: ${hasilEmail.error}`);
-          console.error("Email kredensial guru gagal dikirim:", hasilEmail.error);
-        }
-      } catch (err) {
-        errorNotifikasi.push(
-          `Email: ${err instanceof Error ? err.message : "gagal dikirim"}`,
-        );
-        console.error("Gagal mengirim email kredensial guru:", err);
-      }
+        })
+          .then((hasilEmail) => {
+            if (hasilEmail.success) {
+              kanalTerkirimSet.add("email");
+            } else {
+              errorNotifikasi.push(`Email: ${hasilEmail.error}`);
+              console.error("Email kredensial guru gagal dikirim:", hasilEmail.error);
+            }
+          })
+          .catch((err) => {
+            errorNotifikasi.push(
+              `Email: ${err instanceof Error ? err.message : "gagal dikirim"}`,
+            );
+            console.error("Gagal mengirim email kredensial guru:", err);
+          }),
+      );
+    }
+
+    if (tugasKredensial.length > 0) {
+      await Promise.allSettled(tugasKredensial);
     }
 
     revalidatePath("/dashboard/guru");
@@ -315,15 +325,19 @@ export async function createAkunGuru(
       !isAdmin && penugasanDefault.length > 0
         ? ` Guru otomatis ditugaskan ke mapel aktif di kelas aktif yang sesuai gender guru (${jenisKelamin ? (jenisKelamin === "LAKI_LAKI" ? "Ikhwan" : "Akhwat") : "semua gender"}).`
         : "";
+    const kanalTerkirimList = Array.from(kanalTerkirimSet);
+    const labelKanal = kanalTerkirimList.length === 0
+      ? null
+      : kanalTerkirimList.length === 1
+        ? (kanalTerkirimList[0] === "whatsapp" ? "WhatsApp" : "email")
+        : "WhatsApp dan email";
     return {
       success: true,
       message:
         `Akun guru "${nama}" berhasil dibuat. ` +
-        (kanalTerkirim === "whatsapp"
-          ? `Kredensial terkirim ke WhatsApp ${formatNoHpTampil(noHp)}.`
-          : kanalTerkirim === "email"
-            ? `Kredensial terkirim ke ${email}.`
-            : `Kredensial belum berhasil dikirim${errorNotifikasi.length > 0 ? ` (${errorNotifikasi.join("; ")})` : ""} — sampaikan kredensial untuk ${identitasLogin} secara manual.`) +
+        (kanalTerkirimList.length > 0
+          ? `Kredensial terkirim via ${labelKanal}${kanalTerkirimList.includes("whatsapp") && noHp ? ` ke WhatsApp ${formatNoHpTampil(noHp)}` : ""}${kanalTerkirimList.includes("email") && email ? (kanalTerkirimList.includes("whatsapp") ? ` dan ke ${email}` : ` ke ${email}`) : ""}.`
+          : `Kredensial belum berhasil dikirim${errorNotifikasi.length > 0 ? ` (${errorNotifikasi.join("; ")})` : ""} — sampaikan kredensial untuk ${identitasLogin} secara manual.`) +
         infoPenugasan,
       data: { userId: result.userId },
     };

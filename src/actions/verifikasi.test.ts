@@ -1154,7 +1154,7 @@ describe("verifikasiPendaftaran — DITOLAK", () => {
     );
   });
 
-  it("mengirim pemberitahuan penolakan lewat WhatsApp (kanal utama)", async () => {
+  it("mengirim pemberitahuan penolakan ke WhatsApp dan email secara paralel", async () => {
     mockPendaftaranFindUnique.mockResolvedValue(pendaftaranWithEmis);
     mockPrismaTransaction.mockImplementation(
       async (fn: (tx: Record<string, unknown>) => Promise<unknown>) => {
@@ -1182,7 +1182,7 @@ describe("verifikasiPendaftaran — DITOLAK", () => {
       });
 
       expect(result.success).toBe(true);
-      expect(result.message).toContain("via WhatsApp");
+      expect(result.message).toContain("via WhatsApp dan email");
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       const body = fetchMock.mock.calls[0][1].body as FormData;
@@ -1192,8 +1192,8 @@ describe("verifikasiPendaftaran — DITOLAK", () => {
       expect(pesan).toContain("Dokumen tidak lengkap");
       expect(pesan).toContain("KK tidak terbaca");
 
-      // WhatsApp berhasil → email cadangan tidak dikirim.
-      expect(sendPendaftaranDitolakEmail).not.toHaveBeenCalled();
+      // Paralel: WhatsApp dan email sama-sama dikirim.
+      expect(sendPendaftaranDitolakEmail).toHaveBeenCalledOnce();
     } finally {
       delete process.env.FONNTE_TOKEN;
       vi.unstubAllGlobals();

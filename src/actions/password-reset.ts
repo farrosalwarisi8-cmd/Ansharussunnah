@@ -14,7 +14,11 @@
 import prisma from "@/lib/prisma"
 import { createSupabaseAdmin } from "@/lib/supabase/admin"
 import { createOtpWithHash, verifyOtp } from "@/lib/otp"
-import { sendEmail, buildOtpEmail } from "@/lib/email"
+import {
+  sendEmail,
+  buildOtpEmail,
+  buildPasswordDiubahEmail,
+} from "@/lib/email"
 import { sendOtpWhatsapp, sendPasswordDiubahWhatsapp } from "@/lib/whatsapp"
 import { kirimNotifikasiWali } from "@/lib/notifikasi-wali"
 import {
@@ -221,10 +225,11 @@ export async function requestPasswordReset(
       },
     })
 
-    // Kanal: WhatsApp lebih dulu (satu-satunya kanal untuk akun tanpa email
-    // sungguhan), email hanya cadangan. Alamat internal `*@sekolah.internal`
-    // TIDAK PERNAH dikirimi email karena tidak ada mailbox-nya — percobaan
-    // kirim ke sana hanya membuang kuota provider.
+    // Kanal: dikirim ke WHATSAPP dan EMAIL SEKALIGUS (paralel) bila keduanya
+    // tersedia. Alamat internal `*@sekolah.internal` TIDAK PERNAH dikirimi email
+    // karena tidak ada mailbox-nya — percobaan kirim ke sana hanya membuang kuota
+    // provider. Untuk akun tanpa email sungguhan (hanya HP terdaftar), OTP tetap
+    // terkirim lewat WhatsApp.
     const emailTujuan = isEmailInternal(user.email)
       ? null
       : normalisasiEmail(user.email)
@@ -459,28 +464,52 @@ export async function resetPassword(
     revalidatePath("/", "layout")
 
     // Notifikasi keamanan (best-effort): password SUDAH tersimpan, jadi
-    // kegagalan WhatsApp tidak boleh mengubah hasil reset menjadi error.
-    // Akun tanpa nomor HP tidak punya tujuan WA — reset lewat email tetap sah.
-    if (user.noHp) {
-      try {
-        const hasilNotifikasi = await sendPasswordDiubahWhatsapp({
-          noHp: user.noHp,
-          nama: user.nama,
-          identitasLogin: formatNoHpTampil(user.noHp),
-          waktu: formatWaktuWib(new Date()),
-          // Satu token reset hanya menghasilkan satu notifikasi, walaupun
-          // fungsi ini dipanggil ulang dengan token yang sama.
-          idempotencyKey: `wa-password-diubah:${resetTokenId}`,
-        })
-        if (!hasilNotifikasi.success) {
-          console.error(
-            "Notifikasi WhatsApp password diubah gagal:",
-            hasilNotifikasi.error
-          )
-        }
-      } catch (error: unknown) {
-        console.error("Notifikasi WhatsApp password diubah gagal:", error)
-      }
+    // kegagalan salah satu kanal tidak boleh mengubah hasil reset menjadi error.
+    // Dikirim ke WHATSAPP dan EMAIL SEKALIGUS (paralel) bila tersedia.
+    const emailNotifikasi = isEmailInternal(user.email)
+      ? null
+      : normalisasiEmail(user.email)
+    const identitasNotifikasi = user.noHp
+      ? formatNoHpTampil(user.noHp)
+      : emailNotifikasi ?? user.email
+    const waktuNotifikasi = formatWaktuWib(new Date())
+
+    const hasilNotifikasi = await kirimNotifikasiWali({
+      noHp: user.noHp,
+      email: emailNotifikasi,
+      kirimWhatsapp: user.noHp
+        ? () =>
+            sendPasswordDiubahWhatsapp({
+              noHp: user.noHp!,
+              nama: user.nama,
+              identitasLogin: identitasNotifikasi,
+              waktu: waktuNotifikasi,
+              // Satu token reset hanya menghasilkan satu notifikasi, walaupun
+              // fungsi ini dipanggil ulang dengan token yang sama.
+              idempotencyKey: `wa-password-diubah:${resetTokenId}`,
+            })
+        : undefined,
+      kirimEmail: emailNotifikasi
+        ? () =>
+            sendEmail({
+              to: emailNotifikasi,
+              jenisEmail: "password_diubah",
+              idempotencyKey: `password-diubah:${resetTokenId}`,
+              subject: "Password Akun Anda Berhasil Diubah",
+              html: buildPasswordDiubahEmail({
+                nama: user.nama,
+                identitasLogin: identitasNotifikasi,
+                waktu: waktuNotifikasi,
+              }),
+            })
+        : undefined,
+    })
+
+    if (!hasilNotifikasi.terkirim) {
+      console.error(
+        "Notifikasi password diubah gagal dikirim:",
+        hasilNotifikasi.error
+      )
     }
 
     return {

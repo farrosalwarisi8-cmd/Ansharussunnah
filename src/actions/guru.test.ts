@@ -700,9 +700,9 @@ describe("createAkunGuru - Otorisasi & Penugasan Otomatis", () => {
   })
 
   // --------------------------------------------------------
-  // KASUS 7: WA diutamakan; email hanya cadangan bila WA gagal
+  // KASUS 7: Kredensial dikirim paralel ke WhatsApp dan email
   // --------------------------------------------------------
-  it("harus mengirim kredensial via WhatsApp dan melewati email bila WA sukses", async () => {
+  it("harus mengirim kredensial via WhatsApp dan email secara paralel bila keduanya tersedia", async () => {
     mockRequireGuruAdmin.mockResolvedValue({ id: "admin-1", isAdmin: true })
     mockUserFindFirst.mockResolvedValue(null)
     mockGuruFindFirst.mockResolvedValue(null)
@@ -711,6 +711,7 @@ describe("createAkunGuru - Otorisasi & Penugasan Otomatis", () => {
     mockKelasFindMany.mockResolvedValue([])
     mockCreateUser.mockResolvedValue({ data: { user: { id: "auth-wa" } }, error: null })
     mockSendWaKredensial.mockResolvedValue({ success: true })
+    mockSendEmail.mockResolvedValue({ success: true })
 
     setupCreateTransaction()
     mockUserCreate.mockResolvedValue({ id: "user-wa" })
@@ -725,11 +726,12 @@ describe("createAkunGuru - Otorisasi & Penugasan Otomatis", () => {
 
     expect(result.success).toBe(true)
     expect(result.message).toContain("WhatsApp")
+    expect(result.message).toContain("email")
     expect(mockSendWaKredensial).toHaveBeenCalled()
-    expect(mockSendEmail).not.toHaveBeenCalled()
+    expect(mockSendEmail).toHaveBeenCalled()
   })
 
-  it("harus jatuh ke email bila pengiriman WhatsApp gagal", async () => {
+  it("tetap berhasil mengirim bila hanya salah satu kanal yang berhasil", async () => {
     mockRequireGuruAdmin.mockResolvedValue({ id: "admin-1", isAdmin: true })
     mockUserFindFirst.mockResolvedValue(null)
     mockGuruFindFirst.mockResolvedValue(null)
@@ -756,6 +758,7 @@ describe("createAkunGuru - Otorisasi & Penugasan Otomatis", () => {
 
     expect(result.success).toBe(true)
     expect(result.message).toContain("cadangan@sekolah.sch.id")
+    expect(mockSendWaKredensial).toHaveBeenCalled()
     expect(mockSendEmail).toHaveBeenCalled()
   })
 

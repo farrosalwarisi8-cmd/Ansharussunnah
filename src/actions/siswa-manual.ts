@@ -30,7 +30,11 @@ import {
 } from "@/lib/kontak"
 import { sendKredensialManualWhatsapp } from "@/lib/whatsapp"
 import { toUserFriendlyError } from "@/lib/prisma-error"
-import { sendEmail, buildPemberitahuanRoleBaruEmail } from "@/lib/email"
+import {
+  sendEmail,
+  buildKredensialManualEmail,
+  buildPemberitahuanRoleBaruEmail,
+} from "@/lib/email"
 import { runAfterResponse } from "@/lib/after-response"
 import { normalizePagination, paginatedResult, type Paginated } from "@/lib/pagination"
 import type { ActionResponse } from "@/types"
@@ -556,51 +560,103 @@ export async function createSiswaManual(
       })
     }
 
-    // Kredensial ke wali: WHATSAPP adalah kanal utama pendaftaran manual.
-    // Dikirim SETELAH commit dan bersifat best-effort — akun sudah sah, jadi
-    // kegagalan pengiriman hanya dilaporkan ke admin (password tetap tampil
-    // sekali di layar admin sebagai jalur cadangan).
+    // Kredensial ke wali: dikirim ke WHATSAPP dan EMAIL SEKALIGUS (paralel)
+    // bila keduanya tersedia. Dikirim SETELAH commit dan bersifat best-effort —
+    // akun sudah sah, jadi kegagalan pengiriman hanya dilaporkan ke admin
+    // (password tetap tampil sekali di layar admin sebagai jalur cadangan).
     // Jika akun siswa sudah ada sebelumnya, tidak ada password baru untuk
     // dikirim — admin cukup menautkan akun lama.
     let kredensialWaTerkirim = false
+    let kredensialEmailTerkirim = false
     let errorKredensialWa: string | null = null
-    if (noHpOrtu && prismaSiswaUserId && !siswaAkunSudahAda) {
-      try {
-        const hasilWa = await sendKredensialManualWhatsapp({
-          noHpOrangTua: noHpOrtu,
-          namaOrangTua: data.namaOrangTua,
-          namaSiswa: data.namaLengkap,
-          kelasNama: kelas.nama,
-          identitasLoginWali,
-          passwordOrangTua,
-          emailSiswa,
-          passwordSiswa,
-          // Satu siswa manual hanya dikirimi satu kali.
-          idempotencyKey: `wa-kredensial-manual:${prismaSiswaUserId}`,
-        })
-        kredensialWaTerkirim = hasilWa.success
-        if (!hasilWa.success) {
-          errorKredensialWa = hasilWa.error
-          console.error(
-            "WhatsApp kredensial siswa manual gagal dikirim:",
-            hasilWa.error,
-          )
-        }
-      } catch (err) {
-        errorKredensialWa = err instanceof Error ? err.message : "gagal dikirim"
-        console.error("Gagal mengirim WhatsApp kredensial siswa manual:", err)
+    let errorKredensialEmail: string | null = null
+
+    if (prismaSiswaUserId && !siswaAkunSudahAda) {
+      const tugasKredensialManual: Array<Promise<void>> = []
+
+      if (noHpOrtu) {
+        tugasKredensialManual.push(
+          sendKredensialManualWhatsapp({
+            noHpOrangTua: noHpOrtu,
+            namaOrangTua: data.namaOrangTua,
+            namaSiswa: data.namaLengkap,
+            kelasNama: kelas.nama,
+            identitasLoginWali,
+            passwordOrangTua,
+            emailSiswa,
+            passwordSiswa,
+            // Satu siswa manual hanya dikirimi satu kali.
+            idempotencyKey: `wa-kredensial-manual:${prismaSiswaUserId}`,
+          })
+            .then((hasilWa) => {
+              kredensialWaTerkirim = hasilWa.success
+              if (!hasilWa.success) {
+                errorKredensialWa = hasilWa.error
+                console.error("WhatsApp kredensial siswa manual gagal dikirim:", hasilWa.error)
+              }
+            })
+            .catch((err) => {
+              errorKredensialWa = err instanceof Error ? err.message : "gagal dikirim"
+              console.error("Gagal mengirim WhatsApp kredensial siswa manual:", err)
+            }),
+        )
+      }
+
+      if (emailOrtu && !isEmailInternal(emailOrtu)) {
+        tugasKredensialManual.push(
+          sendEmail({
+            to: emailOrtu,
+            subject: `Akun Siswa Baru — ${data.namaLengkap}`,
+            html: buildKredensialManualEmail({
+              namaOrangTua: data.namaOrangTua,
+              namaSiswa: data.namaLengkap,
+              kelasNama: kelas.nama,
+              identitasLoginWali,
+              passwordOrangTua,
+              emailSiswa,
+              passwordSiswa,
+            }),
+          })
+            .then((hasilEmail) => {
+              kredensialEmailTerkirim = hasilEmail.success
+              if (!hasilEmail.success) {
+                errorKredensialEmail = hasilEmail.error
+                console.error("Email kredensial siswa manual gagal dikirim:", hasilEmail.error)
+              }
+            })
+            .catch((err) => {
+              errorKredensialEmail = err instanceof Error ? err.message : "gagal dikirim"
+              console.error("Gagal mengirim email kredensial siswa manual:", err)
+            }),
+        )
+      }
+
+      if (tugasKredensialManual.length > 0) {
+        await Promise.allSettled(tugasKredensialManual)
       }
     }
+
+    const kanalKredensial = [
+      kredensialWaTerkirim ? "whatsapp" : null,
+      kredensialEmailTerkirim ? "email" : null,
+    ].filter(Boolean) as Array<"whatsapp" | "email">
+    const errorKredensialGabung = [errorKredensialWa, errorKredensialEmail].filter(Boolean).join("; ")
 
     return {
       success: true,
       message:
         `Akun siswa "${data.namaLengkap}" berhasil dibuat.` +
-        (kredensialWaTerkirim
-          ? ` Kredensial terkirim ke WhatsApp ${formatNoHpTampil(noHpOrtu)}.`
+        (kanalKredensial.length > 0
+          ? ` Kredensial terkirim via ${kanalKredensial.length === 2 ? "WhatsApp dan email" : kanalKredensial[0] === "whatsapp" ? "WhatsApp" : "email"}${
+              kredensialWaTerkirim && noHpOrtu ? ` ke WhatsApp ${formatNoHpTampil(noHpOrtu)}` : ""
+            }${
+              kredensialEmailTerkirim && emailOrtu ? `${kredensialWaTerkirim && noHpOrtu ? " dan" : ""} ke ${emailOrtu}` : ""
+            }.`
           : noHpOrtu && prismaSiswaUserId && !siswaAkunSudahAda
-            ? ` Kredensial belum berhasil dikirim via WhatsApp${errorKredensialWa ? ` (${errorKredensialWa})` : ""} — sampaikan password di layar ini kepada wali.`
-            : ""),
+            ? ` Kredensial belum berhasil dikirim${errorKredensialGabung ? ` (${errorKredensialGabung})` : ""} — sampaikan password di layar ini kepada wali.`
+            : emailOrtu && prismaSiswaUserId && !siswaAkunSudahAda && !noHpOrtu
+              ? ` Kredensial belum berhasil dikirim via email${errorKredensialEmail ? ` (${errorKredensialEmail})` : ""} — sampaikan password di layar ini kepada wali.`
+              : ""),
       data: {
         siswaUserId: prismaSiswaUserId,
         // Jangan tampilkan password yang TIDAK pernah diterapkan ke auth (reuse).

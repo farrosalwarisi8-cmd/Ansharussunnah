@@ -536,8 +536,7 @@ export async function createPendaftaran(
         }
 
         // Kirim konfirmasi + instruksi melengkapi pembayaran & dokumen.
-        // KANAL UTAMA = WhatsApp (Fonnte); email hanya cadangan bila nomor HP
-        // tidak diisi atau pengiriman WA gagal.
+        // Dikirim ke WHATSAPP dan EMAIL SEKALIGUS (paralel) bila keduanya tersedia.
         //
         // Dijadwalkan ke SETELAH commit: pendaftaran sudah pasti tersimpan, jadi
         // notifikasi tidak boleh menunda atau menggagalkan pendaftaran - tapi

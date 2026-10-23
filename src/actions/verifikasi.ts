@@ -14,7 +14,11 @@ import {
   sendPendaftaranDitolakWhatsapp,
   sendPengingatPendaftaranWhatsapp,
 } from "@/lib/whatsapp";
-import { kirimNotifikasiWali } from "@/lib/notifikasi-wali";
+import {
+  kirimNotifikasiWali,
+  labelDaftarKanal,
+  ringkasanKanalGagal,
+} from "@/lib/notifikasi-wali";
 import { siswaCocokKelas } from "@/lib/guru-kelas-gender";
 import { requireGuruAdmin } from "@/lib/auth";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
@@ -687,8 +691,10 @@ export async function verifikasiPendaftaran(
       // menunggu status yang tidak akan pernah berubah. Snapshot kontakWa pada
       // record dipakai; fallback ke default bila kosong (pendaftaran lama).
       //
+      // Dikirim ke WHATSAPP dan EMAIL SEKALIGUS (paralel) bila keduanya tersedia.
+      //
       // PENTING: dibungkus try/catch sendiri karena status SUDAH final di DB
-      // pada titik ini. Jika EMAIL yang melempar, admin tidak boleh melihat
+      // pada titik ini. Jika pengiriman yang melempar, admin tidak boleh melihat
       // aksi "gagal" padahal penolakan sudah tersimpan — dan mengulangi aksi
       // akan ditolak guard transisi status dengan pesan membingungkan.
       const noHpWali = normalisasiNoHp(pendaftaran.noHpOrangTua);
@@ -736,6 +742,8 @@ export async function verifikasiPendaftaran(
         hasilNotifPenolakan = {
           terkirim: false,
           kanal: null,
+          kanalTerkirim: [],
+          hasil: {},
           error: error instanceof Error ? error.message : String(error),
         };
         console.error(
@@ -748,10 +756,11 @@ export async function verifikasiPendaftaran(
         noHpWali || emailWali || "kontak wali yang terdaftar";
 
       revalidatePath("/dashboard/pendaftaran");
+      const kanalGagalPenolakan = ringkasanKanalGagal(hasilNotifPenolakan);
       return {
         success: true,
         message: hasilNotifPenolakan.terkirim
-          ? `Pendaftaran ${pendaftaran.nomorPendaftaran} telah DITOLAK. Pemberitahuan dikirim via ${hasilNotifPenolakan.kanal === "whatsapp" ? "WhatsApp" : "email"} ke ${identitasPenolakan}.`
+          ? `Pendaftaran ${pendaftaran.nomorPendaftaran} telah DITOLAK. Pemberitahuan dikirim via ${labelDaftarKanal(hasilNotifPenolakan.kanalTerkirim)} ke ${identitasPenolakan}.${kanalGagalPenolakan ? ` Catatan: kanal berikut gagal — ${kanalGagalPenolakan}.` : ""}`
           : `Pendaftaran ${pendaftaran.nomorPendaftaran} telah DITOLAK, tetapi pemberitahuan GAGAL terkirim${hasilNotifPenolakan.error ? ` (${hasilNotifPenolakan.error})` : ""}. Mohon informasikan penolakan secara manual ke ${identitasPenolakan}.`,
       };
     }
@@ -1482,6 +1491,9 @@ export async function verifikasiPendaftaran(
       // (sebelumnya hanya punya role lain), kirim juga pemberitahuan role baru
       // lewat email bila alamatnya ada — TANPA password.
       //
+      // Kredensial dikirim ke WHATSAPP dan EMAIL SEKALIGUS (paralel) bila keduanya
+      // tersedia.
+      //
       // F1 — status parsial yang jujur: notifikasi dikirim SETELAH transaksi
       // commit, jadi kegagalannya BUKAN kegagalan approval. Status DB sudah
       // final (DITERIMA, akun dibuat); mengulang aksi tidak mungkin (guard
@@ -1562,12 +1574,19 @@ export async function verifikasiPendaftaran(
 
       // F1 — status parsial yang jujur dalam SATU pesan: approval sudah commit
       // (tidak bisa dibatalkan), tapi admin harus tahu apa yang belum beres:
-      // email kredensial gagal, dan/atau sebagian dokumen gagal disalin.
+      // kanal kredensial gagal, dan/atau sebagian dokumen gagal disalin.
       const catatanParsial: string[] = [];
       if (!hasilNotifKredensial.terkirim) {
         catatanParsial.push(
           `Kredensial belum sampai ke ${identitasLoginWali || "wali"}${hasilNotifKredensial.error ? ` (${hasilNotifKredensial.error})` : ""}. Sampaikan kredensial login secara manual — jangan mengulang aksi "Terima" karena status sudah final.`,
         );
+      } else {
+        const kanalGagalKredensial = ringkasanKanalGagal(hasilNotifKredensial);
+        if (kanalGagalKredensial) {
+          catatanParsial.push(
+            `Kredensial terkirim ke ${labelDaftarKanal(hasilNotifKredensial.kanalTerkirim)}, namun kanal berikut gagal: ${kanalGagalKredensial}. Periksa konfigurasi terkait bila perlu dikirim ulang.`,
+          );
+        }
       }
       if (dokumenGagalDisalin > 0) {
         catatanParsial.push(
@@ -1579,7 +1598,7 @@ export async function verifikasiPendaftaran(
         success: true,
         message:
           (hasilNotifKredensial.terkirim
-            ? `Pendaftaran berhasil diterima. Akun login telah dikirim langsung via ${hasilNotifKredensial.kanal === "whatsapp" ? "WhatsApp" : "email"} ke ${identitasLoginWali}.`
+            ? `Pendaftaran berhasil diterima. Akun login telah dikirim langsung via ${labelDaftarKanal(hasilNotifKredensial.kanalTerkirim)} ke ${identitasLoginWali}.`
             : `Pendaftaran berhasil diterima, tetapi kredensial belum berhasil dikirim. Periksa konfigurasi WhatsApp (FONNTE_TOKEN)/email, lalu sampaikan kredensial secara manual.`) +
           ` Status DITERIMA — nomor ${pendaftaran.nomorPendaftaran}, kontak ${identitasLoginWali}.` +
           (catatanParsial.length > 0
