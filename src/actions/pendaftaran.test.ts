@@ -349,7 +349,9 @@ describe("createPendaftaran — Kasus Sukses", () => {
     expect(createdData.tempatLahir).toBe("Jakarta")
     expect(createdData.jenisKelamin).toBe("LAKI_LAKI")
     expect(createdData.namaOrangTua).toBe("Budi Santoso")
-    expect(createdData.noHpOrangTua).toBe("081234567890")
+    // Nomor disimpan dalam bentuk kanonik 62… agar pencocokan duplikat
+    // konsisten antara "0812…" dan "62812…".
+    expect(createdData.noHpOrangTua).toBe("6281234567890")
     expect(createdData.emailOrangTua).toBe("budi@example.com")
     expect(createdData.jenjangTujuanId).toBe("jenjang-1")
 
@@ -513,6 +515,53 @@ describe("createPendaftaran — Kasus Sukses", () => {
 // ========================================================
 
 describe("createPendaftaran — Validasi Gagal", () => {
+  it("menerima pendaftaran TANPA email (cukup No. HP/WhatsApp)", async () => {
+    const formData = makeFormData({ ...baseData, emailOrangTua: "" })
+    const result = await createPendaftaran(formData)
+
+    expect(result.success).toBe(true)
+    expect(mockPendaftaranCreate).toHaveBeenCalledOnce()
+    expect(mockPendaftaranCreate.mock.calls[0][0].data.emailOrangTua).toBeNull()
+    expect(mockPendaftaranCreate.mock.calls[0][0].data.noHpOrangTua).toBe(
+      "6281234567890"
+    )
+  })
+
+  it("menerima pendaftaran TANPA No. HP (cukup email)", async () => {
+    const formData = makeFormData({ ...baseData, noHpOrangTua: "" })
+    const result = await createPendaftaran(formData)
+
+    expect(result.success).toBe(true)
+    expect(mockPendaftaranCreate).toHaveBeenCalledOnce()
+    expect(mockPendaftaranCreate.mock.calls[0][0].data.noHpOrangTua).toBeNull()
+    expect(mockPendaftaranCreate.mock.calls[0][0].data.emailOrangTua).toBe(
+      "budi@example.com"
+    )
+  })
+
+  it("menolak jika No. HP dan email SAMA-SAMA kosong", async () => {
+    const formData = makeFormData({
+      ...baseData,
+      noHpOrangTua: "",
+      emailOrangTua: "",
+    })
+    const result = await createPendaftaran(formData)
+
+    expect(result.success).toBe(false)
+    expect(result.errors?.noHpOrangTua).toBeDefined()
+    expect(result.errors?.emailOrangTua).toBeDefined()
+    expect(mockPendaftaranCreate).not.toHaveBeenCalled()
+  })
+
+  it("menolak No. HP berformat tidak valid meski email terisi", async () => {
+    const formData = makeFormData({ ...baseData, noHpOrangTua: "12345" })
+    const result = await createPendaftaran(formData)
+
+    expect(result.success).toBe(false)
+    expect(result.errors?.noHpOrangTua).toBeDefined()
+    expect(mockPendaftaranCreate).not.toHaveBeenCalled()
+  })
+
   it("harus gagal jika field wajib tidak diisi", async () => {
     const formData = makeFormData({
       // Semua field wajib dikosongkan
@@ -769,10 +818,23 @@ describe("createPendaftaran — Duplikat Aktif", () => {
 
     expect(result.success).toBe(true)
     const findFirstCall = mockPendaftaranFindFirst.mock.calls[0][0]
-    expect(findFirstCall.where.emailOrangTua).toEqual({
-      equals: "budi@example.com",
-      mode: "insensitive",
-    })
+    expect(findFirstCall.where.OR).toEqual([
+      { emailOrangTua: { equals: "budi@example.com", mode: "insensitive" } },
+      { noHpOrangTua: "6281234567890" },
+    ])
+  })
+
+  it("mencocokkan duplikat lewat nomor HP saat pendaftaran tanpa email", async () => {
+    mockPendaftaranFindFirst.mockResolvedValue(null)
+
+    const formData = makeFormData({ ...baseData, emailOrangTua: "" })
+    const result = await createPendaftaran(formData)
+
+    expect(result.success).toBe(true)
+    const findFirstCall = mockPendaftaranFindFirst.mock.calls[0][0]
+    expect(findFirstCall.where.OR).toEqual([
+      { noHpOrangTua: "6281234567890" },
+    ])
   })
 })
 
@@ -947,6 +1009,15 @@ describe("createPendaftaran — Rate Limiting", () => {
       (c) => (c[0] as string).startsWith("create-pendaftaran-email:")
     )?.[0]
     expect(identifier).toBe("create-pendaftaran-email:ortu@example.com")
+  })
+
+  it("memakai nomor HP kanonik sebagai kunci bucket saat email kosong", async () => {
+    await createPendaftaran(makeFormData({ ...baseData, emailOrangTua: "" }))
+
+    const identifier = mockRateLimitAsync.mock.calls.find(
+      (c) => (c[0] as string).startsWith("create-pendaftaran-hp:")
+    )?.[0]
+    expect(identifier).toBe("create-pendaftaran-hp:6281234567890")
   })
 })
 

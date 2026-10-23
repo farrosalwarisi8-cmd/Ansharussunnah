@@ -738,3 +738,45 @@ describe("verifikasiPendaftaranSchema", () => {
     expect(result.success).toBe(false)
   })
 })
+
+// ========================================================
+// 11. Kontak wali: No. HP/WhatsApp ATAU email
+// ========================================================
+describe("pendaftaranSchema — kontak wali (salah satu wajib)", () => {
+  const pathErrors = (result: ReturnType<typeof pendaftaranSchema.safeParse>, path: string) =>
+    result.success ? [] : result.error.issues.filter((i) => i.path[0] === path)
+
+  it("lolos dengan No. HP saja (email dikosongkan)", () => {
+    const result = pendaftaranSchema.safeParse(validBase({ emailOrangTua: "" }))
+    expect(result.success).toBe(true)
+  })
+
+  it("lolos dengan email saja (No. HP dikosongkan)", () => {
+    const result = pendaftaranSchema.safeParse(validBase({ noHpOrangTua: "" }))
+    expect(result.success).toBe(true)
+  })
+
+  it("lolos dengan No. HP berformat 0812-3456-7890 / +62", () => {
+    expect(
+      pendaftaranSchema.safeParse(validBase({ noHpOrangTua: "0812-3456-7890" })).success
+    ).toBe(true)
+    expect(
+      pendaftaranSchema.safeParse(validBase({ noHpOrangTua: "+62 812 3456 7890" })).success
+    ).toBe(true)
+  })
+
+  it("MENOLAK jika No. HP dan email sama-sama kosong", () => {
+    const result = pendaftaranSchema.safeParse(
+      validBase({ noHpOrangTua: "", emailOrangTua: "" })
+    )
+    expect(result.success).toBe(false)
+    expect(pathErrors(result, "noHpOrangTua").length).toBeGreaterThan(0)
+    expect(pathErrors(result, "emailOrangTua").length).toBeGreaterThan(0)
+  })
+
+  it("MENOLAK No. HP tidak valid meski email terisi", () => {
+    const result = pendaftaranSchema.safeParse(validBase({ noHpOrangTua: "12345" }))
+    expect(result.success).toBe(false)
+    expect(pathErrors(result, "noHpOrangTua").length).toBeGreaterThan(0)
+  })
+})

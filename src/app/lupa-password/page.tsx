@@ -6,7 +6,7 @@ import * as React from "react"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { ArrowLeft, CheckCircle2, Loader2, Mail, ShieldCheck } from "lucide-react"
+import { ArrowLeft, CheckCircle2, KeyRound, Loader2, ShieldCheck } from "lucide-react"
 import { requestPasswordReset } from "@/actions/password-reset"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -22,7 +22,7 @@ import { Label } from "@/components/ui/label"
 
 export default function LupaPasswordPage() {
   const router = useRouter()
-  const [email, setEmail] = React.useState("")
+  const [identifier, setIdentifier] = React.useState("")
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [sent, setSent] = React.useState(false)
@@ -32,13 +32,15 @@ export default function LupaPasswordPage() {
     setLoading(true)
     setError(null)
 
-    const result = await requestPasswordReset(email)
+    const result = await requestPasswordReset(identifier)
 
     if (result.success) {
       setSent(true)
       // Redirect ke halaman verifikasi OTP setelah 2 detik
       setTimeout(() => {
-        router.push(`/lupa-password/verifikasi?email=${encodeURIComponent(email)}`)
+        router.push(
+          `/lupa-password/verifikasi?identifier=${encodeURIComponent(identifier)}`
+        )
       }, 2000)
     } else {
       setError(result.message)
@@ -80,14 +82,14 @@ export default function LupaPasswordPage() {
               />
             </div>
             <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl border border-yellow-400/30 bg-yellow-400/10">
-              <Mail className="h-5 w-5 text-yellow-300" aria-hidden="true" />
+              <KeyRound className="h-5 w-5 text-yellow-300" aria-hidden="true" />
             </div>
             <CardTitle className="text-xl font-extrabold tracking-tight text-white">
               Lupa Password?
             </CardTitle>
             <CardDescription className="mt-1 text-sm text-slate-400">
-              Masukkan email terdaftar Anda. Kami akan mengirimkan kode verifikasi untuk mereset
-              password.
+              Masukkan email, nomor HP/WhatsApp, atau username terdaftar. Kode verifikasi
+              dikirim lewat WhatsApp (diutamakan) atau email.
             </CardDescription>
           </CardHeader>
 
@@ -106,17 +108,17 @@ export default function LupaPasswordPage() {
                 {error && <Alert variant="danger">{error}</Alert>}
 
                 <div className="space-y-2">
-                  <Label htmlFor="email" className="text-slate-200">
-                    Email
+                  <Label htmlFor="identifier" className="text-slate-200">
+                    Email / No. HP / Username
                   </Label>
                   <Input
-                    id="email"
-                    type="email"
-                    inputMode="email"
-                    autoComplete="email"
-                    placeholder="email@contoh.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    id="identifier"
+                    type="text"
+                    inputMode="text"
+                    autoComplete="username"
+                    placeholder="email@contoh.com atau 081234567890"
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
                     required
                   />
                 </div>

@@ -1628,7 +1628,8 @@ export default function KelolaSiswaPage() {
                     </div>
                     <div>
                       <Label htmlFor="emailOrangTua">
-                        Email Orang Tua <span className="text-destructive">*</span>
+                        Email Orang Tua{" "}
+                        <span className="text-muted-foreground">(opsional)</span>
                       </Label>
                       <Input
                         id="emailOrangTua"
@@ -1642,7 +1643,8 @@ export default function KelolaSiswaPage() {
                     </div>
                     <div>
                       <Label htmlFor="noHpOrangTua">
-                        No. HP Orang Tua <span className="text-destructive">*</span>
+                        No. HP / WhatsApp Orang Tua{" "}
+                        <span className="text-muted-foreground">(disarankan)</span>
                       </Label>
                       <Input
                         id="noHpOrangTua"
@@ -1650,6 +1652,11 @@ export default function KelolaSiswaPage() {
                         placeholder="08xxxxxxxxxx"
                         {...register("noHpOrangTua")}
                       />
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Isi minimal salah satu: No. HP/WhatsApp (disarankan) atau
+                        email. Keduanya boleh diisi — kredensial login dikirim
+                        lewat WhatsApp.
+                      </p>
                       {errors.noHpOrangTua && (
                         <p className="text-xs text-destructive mt-1">{errors.noHpOrangTua.message}</p>
                       )}

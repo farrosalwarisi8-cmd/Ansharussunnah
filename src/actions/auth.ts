@@ -7,6 +7,11 @@ import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { rateLimitAsync, getClientIpFromHeaders } from "@/lib/rate-limit"
 import prisma from "@/lib/prisma"
+import {
+  formatNoHpTampil,
+  normalisasiNoHp,
+  nomorHpValid,
+} from "@/lib/kontak"
 import type { ActionResponse } from "@/types"
 
 /**
@@ -58,7 +63,7 @@ export async function login(formData: FormData): Promise<ActionResponse<{ hasMul
     if (!email || !password) {
       return {
         success: false,
-        message: "Email dan password wajib diisi",
+        message: "Email/No. HP dan password wajib diisi",
       }
     }
 
@@ -86,16 +91,68 @@ export async function login(formData: FormData): Promise<ActionResponse<{ hasMul
       }
     }
 
-    // Resolusi identifier: bila input bukan email, perlakukan sebagai username.
-    // Cari di database → ambil email terkait agar bisa login via Supabase Auth.
+    // Resolusi identifier: selain email, terima username DAN nomor HP/WhatsApp
+    // untuk SEMUA peran (wali, guru, siswa). Nomor HP penting karena akun yang
+    // didaftarkan tanpa email hanya punya nomor HP sebagai identitas login
+    // (username = 62…). Input "0812…", "+62 812…", atau "62812…" semuanya
+    // dicari dalam bentuk kanonik.
     let loginEmail: string | null = isEmail ? input : null
     if (!loginEmail) {
+      const nomorHp = nomorHpValid(input) ? normalisasiNoHp(input) : ""
+      // Semua bentuk nomor yang mungkin tersimpan: apa yang diketik, bentuk
+      // kanonik 62…, dan bentuk tampilan 08… (data lama belum dinormalisasi).
+      const bentukNomor = nomorHp
+        ? Array.from(new Set([input, nomorHp, formatNoHpTampil(nomorHp)]))
+        : [input]
+
       const userByUsername = await prisma.user.findFirst({
-        where: { username: input, aktif: true, deleted_at: null },
+        where: {
+          username: { in: bentukNomor },
+          aktif: true,
+          deleted_at: null,
+        },
+        orderBy: { createdAt: "asc" },
         select: { email: true },
       })
-      if (userByUsername) {
-        loginEmail = userByUsername.email.toLowerCase().trim()
+
+      // Fallback: akun lama yang belum memakai username nomor HP. Dicari lewat
+      // kontak di profil peran masing-masing, berurutan sesuai jumlah akun:
+      // wali paling umum, lalu guru, lalu siswa.
+      const userByKontak = userByUsername
+        ? null
+        : nomorHp
+          ? ((await prisma.user.findFirst({
+              where: {
+                aktif: true,
+                deleted_at: null,
+                orangTua: { is: { noHp: { in: bentukNomor } } },
+              },
+              orderBy: { createdAt: "asc" },
+              select: { email: true },
+            })) ??
+            (await prisma.user.findFirst({
+              where: {
+                aktif: true,
+                deleted_at: null,
+                guru: { is: { noHp: { in: bentukNomor } } },
+              },
+              orderBy: { createdAt: "asc" },
+              select: { email: true },
+            })) ??
+            (await prisma.user.findFirst({
+              where: {
+                aktif: true,
+                deleted_at: null,
+                siswa: { is: { noHpSiswa: { in: bentukNomor } } },
+              },
+              orderBy: { createdAt: "asc" },
+              select: { email: true },
+            })))
+          : null
+
+      const cocok = userByUsername ?? userByKontak
+      if (cocok) {
+        loginEmail = cocok.email.toLowerCase().trim()
       }
     }
 
@@ -109,7 +166,7 @@ export async function login(formData: FormData): Promise<ActionResponse<{ hasMul
       })
       return {
         success: false,
-        message: "Email atau password salah",
+        message: "Email/No. HP atau password salah",
       }
     }
 
@@ -142,7 +199,7 @@ export async function login(formData: FormData): Promise<ActionResponse<{ hasMul
       // sisi server walaupun tidak diumumkan di pesan ini.
       return {
         success: false,
-        message: "Email atau password salah",
+        message: "Email/No. HP atau password salah",
       }
     }
 

@@ -22,6 +22,7 @@ import prisma from "@/lib/prisma";
 import { requireGuruAdmin, isAcademicAdminRole } from "@/lib/auth";
 import { toUserFriendlyError, AppError } from "@/lib/prisma-error";
 import { revalidatePath } from "next/cache";
+import { normalisasiNoHp } from "@/lib/kontak";
 import type { ActionResponse } from "@/types";
 import { Prisma, Role, StatusPendaftaran } from "@prisma/client";
 
@@ -528,10 +529,22 @@ export async function reconcileSiswa(
         // Relasi orang tua: HANYA bila user ORANG_TUA sudah ada. Auth user
         // tidak pernah dibuat dari sini — bila ortu belum punya akun,
         // relasi dilewati dan dilaporkan di pesan hasil.
-        const emailOrtu = pendaftaran.emailOrangTua.toLowerCase().trim();
-        const userOrtu = await tx.user.findFirst({
-          where: { email: emailOrtu, role: Role.ORANG_TUA },
-        });
+        // Pendaftaran boleh tanpa email: cari akun wali lewat nomor HP bila
+        // email kosong, supaya relasi orang tua tetap bisa dipulihkan.
+        const emailOrtu = (pendaftaran.emailOrangTua ?? "").toLowerCase().trim();
+        const noHpOrtu = normalisasiNoHp(pendaftaran.noHpOrangTua);
+        const userOrtu = emailOrtu
+          ? await tx.user.findFirst({
+              where: { email: emailOrtu, role: Role.ORANG_TUA },
+            })
+          : noHpOrtu
+            ? await tx.user.findFirst({
+                where: {
+                  role: Role.ORANG_TUA,
+                  orangTua: { is: { noHp: noHpOrtu } },
+                },
+              })
+            : null;
         if (userOrtu) {
           let orangTuaRecord = await tx.orangTua.findUnique({
             where: { userId: userOrtu.id, deleted_at: null },

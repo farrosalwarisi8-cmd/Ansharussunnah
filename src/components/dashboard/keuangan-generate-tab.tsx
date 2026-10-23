@@ -135,7 +135,10 @@ export function GenerateSppTab() {
       })
       setLaporan((result.data?.laporanPerJenjang as LaporanItem[]) || null)
 
-      toast({ title: "Tagihan SPP Massal Terbit! 📊", description: `Tagihan bulan ${bulanGenerate} berhasil diterbitkan.` })
+      // Pesan dari server memuat jumlah tagihan dibuat/dilewati sekaligus hasil
+      // pengiriman WhatsApp ke wali — jangan diganti dengan teks generik agar
+      // admin tahu bila notifikasi tidak terkirim.
+      toast({ title: "Tagihan SPP Massal Terbit! 📊", description: result.message })
     } catch {
       toast({ variant: "destructive", title: "Gagal Menerbitkan Tagihan", description: "Terjadi kesalahan saat menerbitkan tagihan SPP." })
     } finally {

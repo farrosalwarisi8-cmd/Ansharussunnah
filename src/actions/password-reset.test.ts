@@ -40,6 +40,12 @@ vi.mock("@/lib/email", () => ({
   buildOtpEmail: vi.fn().mockReturnValue("<html>OTP</html>"),
 }))
 
+vi.mock("@/lib/whatsapp", () => ({
+  sendWhatsapp: vi.fn().mockResolvedValue({ success: true }),
+  sendOtpWhatsapp: vi.fn().mockResolvedValue({ success: true }),
+  sendPasswordDiubahWhatsapp: vi.fn().mockResolvedValue({ success: true }),
+}))
+
 vi.mock("@/lib/otp", () => ({
   createOtpWithHash: vi.fn().mockResolvedValue({
     plainOtp: "123456",
@@ -59,6 +65,8 @@ vi.mock("next/cache", () => ({
 }))
 
 import prisma from "@/lib/prisma"
+import { sendEmail } from "@/lib/email"
+import { sendOtpWhatsapp, sendPasswordDiubahWhatsapp } from "@/lib/whatsapp"
 import { verifyOtp } from "@/lib/otp"
 import { rateLimitAsync, rateLimitAsyncStrict } from "@/lib/rate-limit"
 import { createSupabaseAdmin } from "@/lib/supabase/admin"
@@ -87,7 +95,7 @@ describe("requestPasswordReset", () => {
 
     const result = await requestPasswordReset("unknown@example.com")
     expect(result.success).toBe(true)
-    expect(result.message).toContain("Jika email terdaftar")
+    expect(result.message).toContain("terdaftar")
   })
 
   it("harus membatasi request OTP baru dalam masa cooldown", async () => {
@@ -97,11 +105,11 @@ describe("requestPasswordReset", () => {
       createdAt: new Date(),
     } as never)
 
-    // Cooldown tidak boleh mengungkap bahwa email terdaftar —
-    // respons harus identik dengan kasus email tidak dikenal.
+    // Cooldown tidak boleh mengungkap bahwa identitas terdaftar —
+    // respons harus identik dengan kasus identitas tidak dikenal.
     const result = await requestPasswordReset("test@example.com")
     expect(result.success).toBe(true)
-    expect(result.message).toContain("Jika email terdaftar")
+    expect(result.message).toContain("terdaftar")
   })
 })
 
@@ -251,5 +259,249 @@ describe("OTP — Rate Limit per IP", () => {
       "reset-password:127.0.0.1",
     ])
     expect(new Set(keys).size).toBe(3)
+  })
+})
+
+// ========================================================
+// Kanal pengiriman OTP
+//
+// Wali yang mendaftar tanpa email hanya punya nomor HP/WhatsApp: akunnya
+// memakai email internal `*@sekolah.internal` yang tidak punya mailbox. OTP
+// WAJIB sampai lewat WhatsApp; email hanya cadangan bila nomor HP tidak ada
+// atau pengiriman WA gagal.
+// ========================================================
+
+const mockUserDenganHp = {
+  id: "user-1",
+  email: "budi@example.com",
+  nama: "Budi",
+  authId: "auth-1",
+  aktif: true,
+  orangTua: { noHp: "6281234567890" },
+}
+
+const mockUserTanpaEmail = {
+  id: "user-2",
+  email: "ortu.reg202600001@sekolah.internal",
+  nama: "Siti",
+  authId: "auth-2",
+  aktif: true,
+  orangTua: { noHp: "6281298765432" },
+}
+
+describe("requestPasswordReset — kanal OTP", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(rateLimitAsyncStrict).mockResolvedValue({ success: true } as never)
+    vi.mocked(sendOtpWhatsapp).mockResolvedValue({ success: true })
+    vi.mocked(sendEmail).mockResolvedValue({ success: true })
+    vi.mocked(prisma.passwordResetToken.findFirst).mockResolvedValue(null)
+    vi.mocked(prisma.passwordResetToken.create).mockResolvedValue({
+      id: "token-9",
+    } as never)
+    vi.mocked(prisma.passwordResetToken.updateMany).mockResolvedValue({
+      count: 0,
+    } as never)
+  })
+
+  it("mengirim OTP lewat WhatsApp lebih dulu (tidak mengirim email)", async () => {
+    vi.mocked(prisma.user.findFirst).mockResolvedValue(
+      mockUserDenganHp as never
+    )
+
+    const result = await requestPasswordReset("0812-3456-7890")
+
+    expect(result.success).toBe(true)
+    expect(sendOtpWhatsapp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        noHp: "6281234567890",
+        nama: "Budi",
+        kodeOtp: "123456",
+        idempotencyKey: "reset-otp-wa:token-9",
+      })
+    )
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it("wali tanpa email tetap bisa reset: OTP hanya lewat WhatsApp", async () => {
+    vi.mocked(prisma.user.findFirst).mockResolvedValue(
+      mockUserTanpaEmail as never
+    )
+
+    const result = await requestPasswordReset("6281298765432")
+
+    expect(result.success).toBe(true)
+    expect(sendOtpWhatsapp).toHaveBeenCalledTimes(1)
+    // Email internal tidak pernah dikirimi pesan.
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it("mencari akun lewat username maupun nomor HP kanonik", async () => {
+    vi.mocked(prisma.user.findFirst).mockResolvedValue(
+      mockUserDenganHp as never
+    )
+
+    await requestPasswordReset("081234567890")
+
+    const arg = vi.mocked(prisma.user.findFirst).mock.calls[0][0]
+    expect(arg?.where).toMatchObject({
+      deleted_at: null,
+      OR: [
+        { username: { in: ["081234567890", "6281234567890"] } },
+        { orangTua: { is: { noHp: "6281234567890" } } },
+      ],
+    })
+  })
+
+  it("memakai email sebagai cadangan bila WhatsApp gagal", async () => {
+    vi.mocked(prisma.user.findFirst).mockResolvedValue(
+      mockUserDenganHp as never
+    )
+    vi.mocked(sendOtpWhatsapp).mockResolvedValue({
+      success: false,
+      error: "gateway mati",
+    })
+
+    const result = await requestPasswordReset("budi@example.com")
+
+    expect(result.success).toBe(true)
+    expect(sendOtpWhatsapp).toHaveBeenCalledTimes(1)
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(sendEmail).mock.calls[0][0]).toMatchObject({
+      to: "budi@example.com",
+      idempotencyKey: "reset-otp:token-9",
+    })
+  })
+
+  it("membatalkan token bila semua kanal gagal", async () => {
+    vi.mocked(prisma.user.findFirst).mockResolvedValue(
+      mockUserDenganHp as never
+    )
+    vi.mocked(sendOtpWhatsapp).mockResolvedValue({
+      success: false,
+      error: "gateway mati",
+    })
+    vi.mocked(sendEmail).mockResolvedValue({
+      success: false,
+      error: "provider email mati",
+    })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    await requestPasswordReset("budi@example.com")
+
+    expect(prisma.passwordResetToken.update).toHaveBeenCalledWith({
+      where: { id: "token-9" },
+      data: { digunakan: true },
+    })
+  })
+
+  it("akun tanpa nomor HP memakai email", async () => {
+    vi.mocked(prisma.user.findFirst).mockResolvedValue({
+      ...mockUserDenganHp,
+      orangTua: null,
+    } as never)
+
+    await requestPasswordReset("budi@example.com")
+
+    expect(sendOtpWhatsapp).not.toHaveBeenCalled()
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it("menolak identitas yang formatnya tidak valid tanpa menyentuh database", async () => {
+    const result = await requestPasswordReset("bukan email@@")
+
+    expect(result.success).toBe(false)
+    expect(prisma.user.findFirst).not.toHaveBeenCalled()
+    expect(sendOtpWhatsapp).not.toHaveBeenCalled()
+  })
+})
+
+// ========================================================
+// Notifikasi keamanan setelah password berhasil diubah
+//
+// Notifikasi ini bukan konfirmasi permintaan, melainkan deteksi penyalahgunaan:
+// pemilik akun harus tahu perubahan password terjadi. Karena password SUDAH
+// tersimpan saat notifikasi dikirim, kegagalan WhatsApp tidak boleh mengubah
+// hasil reset menjadi gagal.
+// ========================================================
+
+describe("resetPassword — notifikasi password diubah", () => {
+  const tx = {
+    passwordResetToken: { updateMany: vi.fn() },
+    user: { updateMany: vi.fn() },
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(rateLimitAsyncStrict).mockResolvedValue({ success: true } as never)
+    vi.mocked(prisma.user.findFirst).mockResolvedValue(
+      mockUserDenganHp as never
+    )
+    vi.mocked(prisma.passwordResetToken.updateMany).mockResolvedValue({
+      count: 1,
+    } as never)
+    mockUpdateUserById.mockResolvedValue({ error: null })
+    mockSignOut.mockResolvedValue({ error: null })
+    vi.mocked(prisma.$transaction).mockImplementation((async (
+      cb: (klien: typeof tx) => Promise<void>
+    ) => cb(tx)) as never)
+    vi.mocked(sendPasswordDiubahWhatsapp).mockResolvedValue({ success: true })
+  })
+
+  it("mengirim WhatsApp setelah password berhasil diubah", async () => {
+    const result = await resetPassword(
+      "0812-3456-7890",
+      "token-1",
+      "PasswordBaru123",
+      "PasswordBaru123"
+    )
+
+    expect(result.success).toBe(true)
+    expect(sendPasswordDiubahWhatsapp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        noHp: "6281234567890",
+        nama: "Budi",
+        identitasLogin: "081234567890",
+        idempotencyKey: "wa-password-diubah:token-1",
+      })
+    )
+
+    const waktu = vi.mocked(sendPasswordDiubahWhatsapp).mock.calls[0][0].waktu
+    expect(waktu).toMatch(/WIB$/)
+  })
+
+  it("tetap sukses bila notifikasi WhatsApp gagal", async () => {
+    vi.mocked(sendPasswordDiubahWhatsapp).mockResolvedValue({
+      success: false,
+      error: "gateway mati",
+    })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const result = await resetPassword(
+      "0812-3456-7890",
+      "token-1",
+      "PasswordBaru123",
+      "PasswordBaru123"
+    )
+
+    expect(result.success).toBe(true)
+    expect(mockUpdateUserById).toHaveBeenCalled()
+  })
+
+  it("tidak mengirim notifikasi bila akun tidak punya nomor HP", async () => {
+    vi.mocked(prisma.user.findFirst).mockResolvedValue({
+      ...mockUserDenganHp,
+      orangTua: null,
+    } as never)
+
+    const result = await resetPassword(
+      "budi@example.com",
+      "token-1",
+      "PasswordBaru123",
+      "PasswordBaru123"
+    )
+
+    expect(result.success).toBe(true)
+    expect(sendPasswordDiubahWhatsapp).not.toHaveBeenCalled()
   })
 })

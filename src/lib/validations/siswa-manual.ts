@@ -1,6 +1,7 @@
 // src/lib/validations/siswa-manual.ts
 
 import { z } from "zod"
+import { emailValid, nomorHpValid } from "@/lib/kontak"
 
 /**
  * Schema untuk input siswa manual oleh admin.
@@ -66,14 +67,24 @@ export const siswaManualSchema = z
     namaOrangTua: z
       .string()
       .min(3, "Nama orang tua minimal 3 karakter"),
+    // Kontak wali pada pendaftaran manual: cukup salah satu — email ATAU
+    // No. HP/WhatsApp — dan keduanya boleh diisi. WhatsApp adalah kanal
+    // kredensial utama, jadi nomor HP disarankan.
     emailOrangTua: z
       .string()
-      .email("Format email tidak valid"),
+      .trim()
+      .optional()
+      .or(z.literal(""))
+      .refine((val) => !val || emailValid(val), "Format email tidak valid"),
     noHpOrangTua: z
       .string()
-      .min(10, "No HP minimal 10 digit")
-      .max(15, "No HP maksimal 15 digit")
-      .regex(/^[0-9+]+$/, "No HP hanya boleh berisi angka"),
+      .trim()
+      .optional()
+      .or(z.literal(""))
+      .refine(
+        (val) => !val || nomorHpValid(val),
+        "No. HP/WhatsApp tidak valid (contoh: 081234567890)"
+      ),
     alamatOrangTua: z
       .string()
       .optional(),
@@ -119,6 +130,24 @@ export const siswaManualSchema = z
   })
   .superRefine((data, ctx) => {
     const kewarganegaraan = data.kewarganegaraan || "WNI"
+
+    // Wali harus punya minimal SATU kontak yang bisa dihubungi.
+    const punyaEmail = (data.emailOrangTua ?? "").trim().length > 0
+    const punyaNoHp = (data.noHpOrangTua ?? "").trim().length > 0
+    if (!punyaEmail && !punyaNoHp) {
+      const pesan =
+        "Isi minimal salah satu: No. HP/WhatsApp (disarankan) atau email orang tua"
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: pesan,
+        path: ["noHpOrangTua"],
+      })
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: pesan,
+        path: ["emailOrangTua"],
+      })
+    }
 
     // Validasi NIK Ayah: wajib diisi 16 digit jika status = MASIH_HIDUP dan WNI
     if (data.statusAyahKandung === "MASIH_HIDUP" && kewarganegaraan === "WNI") {

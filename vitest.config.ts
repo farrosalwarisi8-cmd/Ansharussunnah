@@ -8,6 +8,8 @@ export default defineConfig({
     globals: true,
     environment: "node",
     include: ["src/**/*.test.ts"],
+    // Hermetik: jangan pernah mengirim WhatsApp sungguhan saat unit test.
+    setupFiles: ["src/test/setup-env.ts"],
     coverage: {
       provider: "v8",
       include: ["src/lib/**", "src/actions/**"],

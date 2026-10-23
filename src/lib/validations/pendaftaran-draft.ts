@@ -16,6 +16,7 @@
 // tempat menumpuk data sembarangan.
 
 import { z } from "zod"
+import { nomorHpValid } from "@/lib/kontak"
 
 // Field yang SAMA persis dengan pendaftaranSchema (format + panjang).
 const draftFieldSchema = z.object({
@@ -72,13 +73,16 @@ const draftFieldSchema = z.object({
     .max(100, "Nama orang tua maksimal 100 karakter")
     .optional()
     .or(z.literal("")),
+  // Kontak wali boleh kosong di draft (salah satu diisi saat finalisasi).
+  // Format yang diterima sama dengan pendaftaranSchema: 08… / +62… / 62…,
+  // termasuk pemisah spasi/strip.
   noHpOrangTua: z
     .string()
-    .max(15, "No HP maksimal 15 digit")
+    .max(20, "No HP maksimal 20 karakter")
     .optional()
     .refine(
-      (val) => !val || (/^\d{10,15}$/.test(val) && /^[0-9+]+$/.test(val)),
-      "No HP hanya boleh berisi 10-15 digit angka"
+      (val) => !val || nomorHpValid(val),
+      "No. HP/WhatsApp tidak valid (contoh: 081234567890)"
     )
     .or(z.literal("")),
   emailOrangTua: z

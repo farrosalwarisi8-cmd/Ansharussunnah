@@ -345,8 +345,17 @@ model Pendaftaran {
   alamatSiswa                           String                     @map("alamat_siswa")
   nisn                                  String?
   namaOrangTua                          String                     @map("nama_orang_tua")
-  noHpOrangTua                          String                     @map("no_hp_orang_tua")
-  emailOrangTua                         String                     @map("email_orang_tua")
+  // Kontak wali: No. HP/WhatsApp ATAU email — minimal salah satu diisi
+  // (dijaga pendaftaranSchema). NULL = jalur itu tidak dipakai pendaftar.
+  //
+  // WhatsApp adalah kanal notifikasi UTAMA, jadi noHpOrangTua umumnya terisi.
+  // emailOrangTua NULL berarti approval memakai email internal
+  // (`ortu.<nomor>@sekolah.internal`, lihat src/lib/kontak.ts) untuk akun
+  // Supabase Auth, dan wali login memakai nomor HP sebagai username.
+  // Nomor disimpan kanonik `62…` agar pencocokan duplikat tidak meleset antara
+  // "0812…" dan "62812…".
+  noHpOrangTua                          String?                    @map("no_hp_orang_tua")
+  emailOrangTua                         String?                    @map("email_orang_tua")
   // ================= KOLOM OTP LEGACY (DEPRECATED) =================
   // Kedua kolom di bawah milik alur "verifikasi email via OTP" yang SUDAH
   // DIHAPUS dari pendaftaran. Kolomnya DIPERTAHANKAN, bukan dihapus, karena
@@ -488,6 +497,9 @@ model Pendaftaran {
   // migrate dev akan mencoba membuat ulang versi non-parsialnya.
   @@index([emailOrangTuaDiverifikasiOtpAt], map: "idx_pendaftarans_email_otp")
   @@index([emailOrangTuaDiverifikasiManualAt], map: "pendaftaran_email_manual_idx")
+  // Pencarian pendaftaran duplikat berdasarkan nomor HP wali (pendaftaran tanpa
+  // email tidak punya kolom lain untuk dicocokkan).
+  @@index([noHpOrangTua], map: "idx_pendaftaran_no_hp_ortu")
   @@index([kontakWaliDikonfirmasiOlehId], map: "idx_pendaftaran_kontak_wali_oleh")
   @@map("pendaftarans")
 }

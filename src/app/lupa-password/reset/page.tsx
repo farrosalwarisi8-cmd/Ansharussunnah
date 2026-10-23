@@ -17,7 +17,9 @@ import { Suspense } from "react"
 function ResetPasswordContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const email = searchParams.get("email") || ""
+  // `identifier` = email, nomor HP/WA, atau username. Parameter `email` lama
+  // tetap dibaca supaya tautan lama tetap berfungsi.
+  const identifier = searchParams.get("identifier") || searchParams.get("email") || ""
   const token = searchParams.get("token") || ""
 
   const [password, setPassword] = React.useState("")
@@ -31,7 +33,7 @@ function ResetPasswordContent() {
     setLoading(true)
     setError(null)
 
-    const result = await resetPassword(email, token, password, confirmPassword)
+    const result = await resetPassword(identifier, token, password, confirmPassword)
 
     if (result.success) {
       setSuccess(true)
@@ -43,7 +45,7 @@ function ResetPasswordContent() {
     setLoading(false)
   }
 
-  if (!email || !token) {
+  if (!identifier || !token) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <p className="text-gray-500">Link tidak valid. Silakan mulai dari awal.</p>

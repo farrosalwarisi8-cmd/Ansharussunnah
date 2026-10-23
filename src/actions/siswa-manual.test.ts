@@ -22,6 +22,8 @@ const {
   mockUserFindMany,
   mockOrangTuaCreate,
   mockSiswaUpdate,
+  mockOrangTuaFindFirst,
+  mockSendWaKredensial,
 } = vi.hoisted(() => ({
   mockPrismaTransaction: vi.fn(),
   mockUserFindFirst: vi.fn(),
@@ -42,6 +44,8 @@ const {
   mockUserFindMany: vi.fn(),
   mockOrangTuaCreate: vi.fn(),
   mockSiswaUpdate: vi.fn(),
+  mockOrangTuaFindFirst: vi.fn(),
+  mockSendWaKredensial: vi.fn().mockResolvedValue({ success: true }),
 }))
 
 vi.mock("@/lib/auth", () => ({
@@ -63,6 +67,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     orangTua: {
       findUnique: mockOrangTuaFindUnique,
+      findFirst: mockOrangTuaFindFirst,
       create: mockOrangTuaCreate,
     },
     siswa: {
@@ -104,6 +109,10 @@ vi.mock("@/lib/password", () => ({
 
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
+}))
+
+vi.mock("@/lib/whatsapp", () => ({
+  sendKredensialManualWhatsapp: mockSendWaKredensial,
 }))
 
 import {
@@ -242,6 +251,106 @@ describe("createSiswaManual — First Child (New Parent)", () => {
         hubungan: "Orang Tua",
       },
     })
+  })
+})
+
+// ========================================================
+// 1b. Kontak wali: No. HP SAJA (tanpa email) — daftar manual
+// ========================================================
+
+describe("createSiswaManual — kontak wali No. HP saja", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockKelasFindUnique.mockResolvedValue({ id: "kelas-1", nama: "Kelas 1", jenisKelamin: null })
+    mockPendaftaranFindFirst.mockResolvedValue(null)
+  })
+
+  it("membuat akun wali ber-email internal, login via nomor HP, dan kirim kredensial WA", async () => {
+    // Semua lookup user kosong: email internal belum dipakai, siswa & wali baru.
+    mockUserFindFirst.mockResolvedValue(null)
+    mockOrangTuaFindFirst.mockResolvedValue(null)
+
+    mockCreateUser
+      .mockResolvedValueOnce({ data: { user: { id: "auth-ortu-hp" } }, error: null })
+      .mockResolvedValueOnce({ data: { user: { id: "auth-siswa-hp" } }, error: null })
+
+    setupTransactionMock()
+    mockUserCreate
+      .mockResolvedValueOnce({ id: "user-ortu-hp", role: "ORANG_TUA" })
+      .mockResolvedValueOnce({ id: "user-siswa-hp", role: "SISWA" })
+    mockOrangTuaFindUnique.mockResolvedValue({ id: "ortu-hp" })
+    mockSiswaFindUnique.mockResolvedValue({ id: "siswa-hp" })
+    mockParentStudentFindUnique.mockResolvedValue(null)
+
+    const result = await createSiswaManual(
+      validPayload({
+        emailOrangTua: "",
+        noHpOrangTua: "0812-3456-7890",
+        nisn: undefined,
+        nis: undefined,
+      })
+    )
+
+    expect(result.success).toBe(true)
+
+    // Supabase Auth memakai email internal yang tidak pernah dikirimi pesan.
+    const authEmailOrtu = mockCreateUser.mock.calls[0][0].email as string
+    expect(authEmailOrtu).toMatch(/@sekolah\.internal$/)
+
+    const ortuCreateData = mockUserCreate.mock.calls[0][0].data
+    expect(ortuCreateData.email).toBe(authEmailOrtu)
+    expect(ortuCreateData.username).toBe("6281234567890")
+
+    // Profil wali dibuat nested saat user.create (bukan tx.orangTua.create).
+    expect(ortuCreateData.orangTua.create.noHp).toBe("6281234567890")
+
+    // Kredensial dikirim lewat WhatsApp ke nomor wali (bukan email internal).
+    expect(mockSendWaKredensial).toHaveBeenCalledWith(
+      expect.objectContaining({
+        noHpOrangTua: "6281234567890",
+        identitasLoginWali: "081234567890",
+      })
+    )
+    expect(result.message).toContain("WhatsApp")
+  })
+
+  it("menolak pendaftaran manual bila email dan No. HP wali sama-sama kosong", async () => {
+    const result = await createSiswaManual(
+      validPayload({ emailOrangTua: "", noHpOrangTua: "" })
+    )
+
+    expect(result.success).toBe(false)
+    expect(result.errors).toBeDefined()
+    expect(mockCreateUser).not.toHaveBeenCalled()
+  })
+
+  it("menerima email DAN No. HP sekaligus (keduanya diisi)", async () => {
+    mockUserFindFirst.mockResolvedValue(null)
+    mockCreateUser
+      .mockResolvedValueOnce({ data: { user: { id: "auth-ortu-dua" } }, error: null })
+      .mockResolvedValueOnce({ data: { user: { id: "auth-siswa-dua" } }, error: null })
+
+    setupTransactionMock()
+    mockUserCreate
+      .mockResolvedValueOnce({ id: "user-ortu-dua", role: "ORANG_TUA" })
+      .mockResolvedValueOnce({ id: "user-siswa-dua", role: "SISWA" })
+    mockOrangTuaFindUnique.mockResolvedValue({ id: "ortu-dua" })
+    mockSiswaFindUnique.mockResolvedValue({ id: "siswa-dua" })
+    mockParentStudentFindUnique.mockResolvedValue(null)
+
+    const result = await createSiswaManual(
+      validPayload({ nisn: undefined, nis: undefined })
+    )
+
+    expect(result.success).toBe(true)
+    // Email asli tetap dipakai sebagai identitas akun (bukan email internal).
+    expect(mockCreateUser.mock.calls[0][0].email).toBe("ortu@example.com")
+    expect(
+      mockUserCreate.mock.calls[0][0].data.orangTua.create.noHp
+    ).toBe("6281234567890")
+    expect(mockSendWaKredensial).toHaveBeenCalledWith(
+      expect.objectContaining({ identitasLoginWali: "ortu@example.com" })
+    )
   })
 })
 

@@ -14,6 +14,7 @@ const {
   mockUserFindUnique,
   mockUserCreate,
   mockOrangTuaFindUnique,
+  mockOrangTuaFindFirst,
   mockSiswaFindUnique,
   mockSiswaCreate,
   mockParentStudentCreate,
@@ -38,6 +39,7 @@ const {
   mockUserFindUnique: vi.fn(),
   mockUserCreate: vi.fn(),
   mockOrangTuaFindUnique: vi.fn(),
+  mockOrangTuaFindFirst: vi.fn().mockResolvedValue(null),
   mockSiswaFindUnique: vi.fn(),
   mockSiswaCreate: vi.fn(),
   mockParentStudentCreate: vi.fn(),
@@ -86,6 +88,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     orangTua: {
       findUnique: mockOrangTuaFindUnique,
+      findFirst: mockOrangTuaFindFirst,
     },
     siswa: {
       findUnique: mockSiswaFindUnique,
@@ -142,8 +145,23 @@ vi.mock("@/lib/salin-dokumen-pendaftaran", () => ({
     mockSalinDokumen(...args),
 }));
 
-import { verifikasiPendaftaran } from "@/actions/verifikasi";
+import {
+  kirimPengingatPendaftaranTertahan,
+  verifikasiPendaftaran,
+} from "@/actions/verifikasi";
 import { sendEmail, sendPendaftaranDitolakEmail } from "@/lib/email";
+import { resetRiwayatIdempotencyWhatsapp } from "@/lib/whatsapp";
+
+// Hermetik: test yang mengisi FONNTE_TOKEN sendiri WAJIB mengembalikan
+// environment-nya, agar test lain yang mengharapkan kedua kanal gagal tidak
+// diam-diam mengirim WhatsApp sungguhan.
+afterEach(() => {
+  delete process.env.FONNTE_TOKEN;
+  vi.unstubAllGlobals();
+  // Cache idempotency WhatsApp bersifat in-memory dan lintas-test: tanpa reset,
+  // test berikutnya menganggap pesan "sudah terkirim" padahal tidak dikirim.
+  resetRiwayatIdempotencyWhatsapp();
+});
 
 // ========================================================
 // Data dummy — pendaftaran dengan semua field EMIS terisi
@@ -1136,6 +1154,52 @@ describe("verifikasiPendaftaran — DITOLAK", () => {
     );
   });
 
+  it("mengirim pemberitahuan penolakan lewat WhatsApp (kanal utama)", async () => {
+    mockPendaftaranFindUnique.mockResolvedValue(pendaftaranWithEmis);
+    mockPrismaTransaction.mockImplementation(
+      async (fn: (tx: Record<string, unknown>) => Promise<unknown>) => {
+        return fn({
+          pendaftaran: { update: mockPendaftaranUpdate, updateMany: mockPendaftaranUpdateMany },
+          buktiTransferPendaftaran: { update: mockBuktiTransferUpdate },
+        });
+      },
+    );
+
+    process.env.FONNTE_TOKEN = "token-tes";
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ status: true }),
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const result = await verifikasiPendaftaran({
+        pendaftaranId: "pend-1",
+        status: "DITOLAK",
+        alasanPenolakan: "Dokumen tidak lengkap",
+        catatanAdmin: "KK tidak terbaca",
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.message).toContain("via WhatsApp");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const body = fetchMock.mock.calls[0][1].body as FormData;
+      expect(body.get("target")).toBe("6281234567890");
+      const pesan = String(body.get("message"));
+      expect(pesan).toContain("REG-2026-00001");
+      expect(pesan).toContain("Dokumen tidak lengkap");
+      expect(pesan).toContain("KK tidak terbaca");
+
+      // WhatsApp berhasil → email cadangan tidak dikirim.
+      expect(sendPendaftaranDitolakEmail).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.FONNTE_TOKEN;
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("tidak mengirim email penolakan bila transaksi DB gagal", async () => {
     mockPendaftaranFindUnique.mockResolvedValue(pendaftaranWithEmis);
     mockPrismaTransaction.mockRejectedValue(new Error("deadlock"));
@@ -2102,6 +2166,9 @@ describe("verifikasiPendaftaran — email kredensial dikirim langsung", () => {
   /** Setup approval DITERIMA yang bersih (reset semua mock terkait). */
   function setupEmailApproval(pend: Record<string, unknown> = pendaftaranWithEmis) {
     vi.clearAllMocks();
+    // Guard idempotency WhatsApp disimpan di memori modul; reset agar hasil test
+    // sebelumnya (nomor pendaftaran sama) tidak dianggap "sudah terkirim".
+    resetRiwayatIdempotencyWhatsapp();
     vi.mocked(sendEmail).mockResolvedValue({ success: true });
     mockPendaftaranFindUnique.mockReset().mockResolvedValue(pend);
     mockPendaftaranFindFirst.mockReset().mockResolvedValue(null);
@@ -2157,9 +2224,52 @@ describe("verifikasiPendaftaran — email kredensial dikirim langsung", () => {
       }),
     );
     expect(result.message).toContain(
-      "Akun login telah dikirim langsung ke alamat email wali",
+      "Akun login telah dikirim langsung via email",
     );
     expect(result.message).toContain("DITERIMA");
+  });
+
+  it("pendaftaran TANPA email: akun wali memakai email internal, login pakai No. HP, kredensial via WhatsApp", async () => {
+    const pendaftaranTanpaEmail = {
+      ...pendaftaranWithEmis,
+      emailOrangTua: null,
+    };
+    setupEmailApproval(pendaftaranTanpaEmail);
+    mockOrangTuaFindFirst.mockResolvedValue(null);
+
+    process.env.FONNTE_TOKEN = "token-tes";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ status: true }),
+      } as Response),
+    );
+
+    try {
+      const result = await verifikasiPendaftaran({
+        pendaftaranId: "pend-1",
+        status: "DITERIMA",
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.message).toContain("via WhatsApp");
+
+      // Akun Auth wali memakai email internal (bukan string kosong).
+      expect(mockCreateUser.mock.calls[0][0].email).toBe(
+        "ortu.reg202600001@sekolah.internal",
+      );
+      // Username = nomor HP kanonik → wali bisa login dengan nomor HP.
+      expect(mockUserCreate.mock.calls[0][0].data.username).toBe(
+        "6281234567890",
+      );
+      // Tidak ada email yang dikirim karena alamat wali memang kosong.
+      expect(sendEmail).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.FONNTE_TOKEN;
+      vi.unstubAllGlobals();
+    }
   });
 
   it("approval TETAP sukses dan status final saat email gagal — tanpa rollback", async () => {
@@ -2174,8 +2284,8 @@ describe("verifikasiPendaftaran — email kredensial dikirim langsung", () => {
 
     // Approval tidak dibatalkan hanya karena email gagal.
     expect(result.success).toBe(true);
-    expect(result.message).toContain("email belum berhasil dikirim");
-    expect(result.message).toContain("Periksa konfigurasi email");
+    expect(result.message).toContain("kredensial belum berhasil dikirim");
+    expect(result.message).toContain("Periksa konfigurasi WhatsApp (FONNTE_TOKEN)/email");
     expect(result.message).toContain("DITERIMA");
     // Status tetap final & akun/dokumen tetap dibuat (tidak dihapus).
     expect(mockPendaftaranUpdateMany).toHaveBeenCalled();
@@ -2213,5 +2323,101 @@ describe("verifikasiPendaftaran — email kredensial dikirim langsung", () => {
 
     expect(result.success).toBe(false);
     expect(sendEmail).not.toHaveBeenCalled();
+  });
+});
+
+// ========================================================
+// PENGINGAT PENDAFTARAN TERJEDA (WhatsApp)
+// ========================================================
+
+describe("kirimPengingatPendaftaranTertahan", () => {
+  const TOKEN_LAMA = process.env.FONNTE_TOKEN;
+
+  const pendaftaranTertahan = {
+    id: "pend-1",
+    nomorPendaftaran: "REG-2026-00001",
+    namaLengkap: "Ahmad Fauzi",
+    namaOrangTua: "Budi Santoso",
+    noHpOrangTua: "6281234567890",
+    emailOrangTua: "ortu@example.com",
+    status: "MENUNGGU_PEMBAYARAN",
+    jenjangTujuan: { nama: "Madrasah Ibtidaiyyah" },
+    buktiTransfer: [],
+    dokKartuKeluarga: null,
+    dokAkteLahir: null,
+    dokFoto: null,
+    biayaPendaftaran: 75000,
+    biayaUangGedung: 600000,
+    biayaSarpras: 250000,
+    bankNama: "BRI",
+    bankNoRekening: "321301015889536",
+    bankAtasNama: "Sadiman",
+    kontakWa: "6285702854133",
+  };
+
+  beforeEach(() => {
+    mockPendaftaranFindUnique.mockReset();
+    resetRiwayatIdempotencyWhatsapp();
+  });
+
+  afterEach(() => {
+    if (TOKEN_LAMA === undefined) delete process.env.FONNTE_TOKEN;
+    else process.env.FONNTE_TOKEN = TOKEN_LAMA;
+    vi.unstubAllGlobals();
+  });
+
+  it("mengirim WhatsApp berisi daftar berkas yang belum lengkap", async () => {
+    process.env.FONNTE_TOKEN = "token-uji";
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ status: true, detail: "msg-1" }),
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    mockPendaftaranFindUnique.mockResolvedValue(pendaftaranTertahan);
+
+    const result = await kirimPengingatPendaftaranTertahan("pend-1");
+
+    expect(result.success).toBe(true);
+    expect(result.message).toContain("08123456789");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = fetchMock.mock.calls[0][1].body as FormData;
+    expect(body.get("target")).toBe("6281234567890");
+    const pesan = String(body.get("message"));
+    expect(pesan).toContain("TERTAHAN");
+    expect(pesan).toContain("REG-2026-00001");
+    expect(pesan).toContain("Bukti transfer pembayaran");
+    expect(pesan).toContain("Kartu Keluarga (KK)");
+  });
+
+  it("menolak pendaftaran yang sudah final tanpa mengirim pesan", async () => {
+    process.env.FONNTE_TOKEN = "token-uji";
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    mockPendaftaranFindUnique.mockResolvedValue({
+      ...pendaftaranTertahan,
+      status: "DITERIMA",
+    });
+
+    const result = await kirimPengingatPendaftaranTertahan("pend-1");
+
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("sudah DITERIMA");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("memberi pesan jelas bila wali tidak punya nomor WhatsApp", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    mockPendaftaranFindUnique.mockResolvedValue({
+      ...pendaftaranTertahan,
+      noHpOrangTua: null,
+    });
+
+    const result = await kirimPengingatPendaftaranTertahan("pend-1");
+
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("tidak memiliki nomor WhatsApp");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

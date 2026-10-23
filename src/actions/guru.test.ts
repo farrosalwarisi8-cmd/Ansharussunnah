@@ -17,6 +17,7 @@ const {
   mockUserDelete,
   mockUserCount,
   mockGuruFindUnique,
+  mockGuruFindFirst,
   mockGuruCreate,
   mockGuruKelasCreateMany,
   mockMapelFindMany,
@@ -27,6 +28,7 @@ const {
   mockListUsers,
   mockDeleteUserAuth,
   mockSendEmail,
+  mockSendWaKredensial,
 } = vi.hoisted(() => ({
   mockRequireGuru: vi.fn(),
   mockRequireGuruAdmin: vi.fn(),
@@ -37,6 +39,7 @@ const {
   mockUserDelete: vi.fn(),
   mockUserCount: vi.fn(),
   mockGuruFindUnique: vi.fn(),
+  mockGuruFindFirst: vi.fn(),
   mockGuruCreate: vi.fn(),
   mockGuruKelasCreateMany: vi.fn(),
   mockMapelFindMany: vi.fn(),
@@ -46,7 +49,8 @@ const {
   mockCreateUser: vi.fn(),
   mockListUsers: vi.fn().mockResolvedValue({ data: { users: [] }, error: null }),
   mockDeleteUserAuth: vi.fn(),
-  mockSendEmail: vi.fn().mockResolvedValue({}),
+  mockSendEmail: vi.fn().mockResolvedValue({ success: true }),
+  mockSendWaKredensial: vi.fn().mockResolvedValue({ success: true }),
 }))
 
 vi.mock("@/lib/auth", () => ({
@@ -66,6 +70,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     guru: {
       findUnique: mockGuruFindUnique,
+      findFirst: mockGuruFindFirst,
       create: mockGuruCreate,
       update: mockGuruUpdate,
     },
@@ -102,6 +107,10 @@ vi.mock("@/lib/email", () => ({
   sendEmail: mockSendEmail,
   buildKredensialGuruEmail: vi.fn(() => "<p>kredensial</p>"),
   buildPemberitahuanRoleBaruEmail: vi.fn(() => "<p>pemberitahuan</p>"),
+}))
+
+vi.mock("@/lib/whatsapp", () => ({
+  sendKredensialGuruWhatsapp: mockSendWaKredensial,
 }))
 
 vi.mock("next/cache", () => ({
@@ -642,6 +651,142 @@ describe("createAkunGuru - Otorisasi & Penugasan Otomatis", () => {
 
     expect(result.success).toBe(false)
     expect(result.message).toContain("Email sudah terdaftar")
+  })
+
+  // --------------------------------------------------------
+  // KASUS 6: Guru didaftarkan hanya dengan No. HP/WA (tanpa email)
+  // --------------------------------------------------------
+  it("harus membuat guru dengan No. HP saja tanpa email", async () => {
+    mockRequireGuruAdmin.mockResolvedValue({ id: "admin-1", isAdmin: true })
+    mockUserFindFirst.mockResolvedValue(null)
+    mockGuruFindFirst.mockResolvedValue(null)
+    mockGuruFindUnique.mockResolvedValue(null)
+    mockMapelFindMany.mockResolvedValue([])
+    mockKelasFindMany.mockResolvedValue([])
+    mockCreateUser.mockResolvedValue({ data: { user: { id: "auth-hp" } }, error: null })
+
+    setupCreateTransaction()
+    mockUserCreate.mockResolvedValue({ id: "user-hp" })
+    mockGuruCreate.mockResolvedValue({ id: "guru-hp" })
+
+    const result = await createAkunGuru({
+      nama: "Ustadz Tanpa Email",
+      noHp: "0812-3456-7890",
+      isAdmin: false,
+    })
+
+    expect(result.success).toBe(true)
+
+    // Supabase Auth tetap butuh email → dibuat alamat internal yang tidak
+    // pernah dikirimi pesan, dan nomor HP dipakai sebagai username login.
+    const authEmail = mockCreateUser.mock.calls[0][0].email as string
+    expect(authEmail).toMatch(/@sekolah\.internal$/)
+
+    const userCreateData = mockUserCreate.mock.calls[0][0].data
+    expect(userCreateData.email).toBe(authEmail)
+    expect(userCreateData.username).toBe("6281234567890")
+
+    const guruCreateData = mockGuruCreate.mock.calls[0][0].data
+    expect(guruCreateData.noHp).toBe("6281234567890")
+
+    // Kredensial dikirim lewat WhatsApp, bukan email (tidak ada email nyata).
+    expect(mockSendWaKredensial).toHaveBeenCalledWith(
+      expect.objectContaining({
+        noHp: "6281234567890",
+        identitasLogin: "081234567890",
+      })
+    )
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  // --------------------------------------------------------
+  // KASUS 7: WA diutamakan; email hanya cadangan bila WA gagal
+  // --------------------------------------------------------
+  it("harus mengirim kredensial via WhatsApp dan melewati email bila WA sukses", async () => {
+    mockRequireGuruAdmin.mockResolvedValue({ id: "admin-1", isAdmin: true })
+    mockUserFindFirst.mockResolvedValue(null)
+    mockGuruFindFirst.mockResolvedValue(null)
+    mockGuruFindUnique.mockResolvedValue(null)
+    mockMapelFindMany.mockResolvedValue([])
+    mockKelasFindMany.mockResolvedValue([])
+    mockCreateUser.mockResolvedValue({ data: { user: { id: "auth-wa" } }, error: null })
+    mockSendWaKredensial.mockResolvedValue({ success: true })
+
+    setupCreateTransaction()
+    mockUserCreate.mockResolvedValue({ id: "user-wa" })
+    mockGuruCreate.mockResolvedValue({ id: "guru-wa" })
+
+    const result = await createAkunGuru({
+      nama: "Ustadz Dua Kanal",
+      email: "dua.kanal@sekolah.sch.id",
+      noHp: "081234567890",
+      isAdmin: false,
+    })
+
+    expect(result.success).toBe(true)
+    expect(result.message).toContain("WhatsApp")
+    expect(mockSendWaKredensial).toHaveBeenCalled()
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it("harus jatuh ke email bila pengiriman WhatsApp gagal", async () => {
+    mockRequireGuruAdmin.mockResolvedValue({ id: "admin-1", isAdmin: true })
+    mockUserFindFirst.mockResolvedValue(null)
+    mockGuruFindFirst.mockResolvedValue(null)
+    mockGuruFindUnique.mockResolvedValue(null)
+    mockMapelFindMany.mockResolvedValue([])
+    mockKelasFindMany.mockResolvedValue([])
+    mockCreateUser.mockResolvedValue({ data: { user: { id: "auth-fb" } }, error: null })
+    mockSendWaKredensial.mockResolvedValue({
+      success: false,
+      error: "Perangkat WhatsApp Fonnte sedang TERPUTUS.",
+    })
+    mockSendEmail.mockResolvedValue({ success: true })
+
+    setupCreateTransaction()
+    mockUserCreate.mockResolvedValue({ id: "user-fb" })
+    mockGuruCreate.mockResolvedValue({ id: "guru-fb" })
+
+    const result = await createAkunGuru({
+      nama: "Ustadz Cadangan",
+      email: "cadangan@sekolah.sch.id",
+      noHp: "081234567890",
+      isAdmin: false,
+    })
+
+    expect(result.success).toBe(true)
+    expect(result.message).toContain("cadangan@sekolah.sch.id")
+    expect(mockSendEmail).toHaveBeenCalled()
+  })
+
+  it("harus menolak guru tanpa email DAN tanpa nomor HP", async () => {
+    mockRequireGuruAdmin.mockResolvedValue({ id: "admin-1", isAdmin: true })
+
+    const result = await createAkunGuru({
+      nama: "Guru Tanpa Kontak",
+      isAdmin: false,
+    })
+
+    expect(result.success).toBe(false)
+    expect(result.errors).toBeDefined()
+    expect(mockUserFindFirst).not.toHaveBeenCalled()
+  })
+
+  it("harus menolak nomor HP guru yang sudah dipakai guru lain", async () => {
+    mockRequireGuruAdmin.mockResolvedValue({ id: "admin-1", isAdmin: true })
+    mockUserFindFirst.mockResolvedValue(null)
+    mockGuruFindFirst.mockResolvedValue({
+      user: { nama: "Guru Lama" },
+    })
+
+    const result = await createAkunGuru({
+      nama: "Guru Baru",
+      noHp: "081234567890",
+      isAdmin: false,
+    })
+
+    expect(result.success).toBe(false)
+    expect(result.message).toContain("sudah dipakai guru lain")
   })
 })
 

@@ -22,16 +22,22 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const { email, otp } = await request.json()
+    // `identifier` = email, nomor HP/WA, atau username. Field `email` lama
+    // tetap diterima agar integrasi yang sudah berjalan tidak rusak.
+    const { email, identifier, otp } = await request.json()
+    const id = identifier ?? email
 
-    if (!email || !otp) {
+    if (!id || !otp) {
       return NextResponse.json(
-        { success: false, message: "Email dan OTP wajib diisi" },
+        {
+          success: false,
+          message: "Email/No. HP/Username dan OTP wajib diisi",
+        },
         { status: 400 }
       )
     }
 
-    const result = await verifyResetOtp(email, otp)
+    const result = await verifyResetOtp(id, otp)
     return NextResponse.json(result, { status: result.success ? 200 : 400 })
   } catch {
     return NextResponse.json(

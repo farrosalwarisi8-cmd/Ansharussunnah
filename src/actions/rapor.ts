@@ -62,6 +62,13 @@ interface NilaiMapel {
   nilaiGabungan: number
   jumlahUjian: number
   jumlahTugas: number
+  // ── Tambahan: UAS + Harian/MID ──
+  rataUAS: number | null        // rata-rata Ujian Semester (UAS) untuk mapel ini
+  rataHarianMID: number | null // rata-rata ULANGAN_HARIAN + UTS untuk mapel ini
+  nilaiAkhirMapel: number | null // (rataUAS + rataHarianMID) / 2
+  // ── Tambahan: Pengkatrolan ──
+  pengkatrolanDiterapkan: boolean // true jika nilai ini telah digeser oleh pengkatrolan kelas
+  nilaiAkhirMapelAdj: number     // nilai akhir setelah pengkatrolan ( = nilaiAkhirMapel + selisihPengkatrolan)
 }
 
 /**
@@ -87,7 +94,7 @@ async function hitungNilaiPerMapel(
         status: StatusPengerjaan.DINILAI,
       },
       include: {
-        ujian: { select: { waktuMulai: true, mataPelajaran: { select: { nama: true } } } },
+        ujian: { select: { waktuMulai: true, jenisUjian: true, mataPelajaran: { select: { nama: true } } } },
       },
     }),
     prisma.pengumpulanTugas.findMany({
@@ -112,22 +119,32 @@ async function hitungNilaiPerMapel(
   ])
 
   // 3. Kelompokkan per mata pelajaran (hanya yang masuk bulan rapor bila dipilih)
+  // Memisahkan: UAS (Ujian Semester) vs Harian/MID (Ulangan Harian + UTS)
   const mapelMap = new Map<
     string,
-    { nilaiUjian: number[]; nilaiTugas: number[] }
+    { nilaiUjian: number[]; nilaiTugas: number[]; nilaiUAS: number[]; nilaiHarianMID: number[] }
   >()
 
   for (const p of pengerjaanUjian) {
     if (!dalamBulan(p.ujian.waktuMulai, bulan)) continue
     const mapel = p.ujian.mataPelajaran.nama
     if (!mapelMap.has(mapel)) {
-      mapelMap.set(mapel, { nilaiUjian: [], nilaiTugas: [] })
+      mapelMap.set(mapel, { nilaiUjian: [], nilaiTugas: [], nilaiUAS: [], nilaiHarianMID: [] })
     }
     // BUGFIX nilai-0: Nilai 0 adalah nilai yang SAH. Pemeriksaan truthiness
     // (`if (p.nilaiTotal)`) membuang 0 sehingga nilai ujian 0 tidak pernah
     // masuk perhitungan rapor. Gunakan pemeriksaan nullish.
     if (p.nilaiTotal !== null && p.nilaiTotal !== undefined) {
-      mapelMap.get(mapel)!.nilaiUjian.push(Number(p.nilaiTotal))
+      const nilai = Number(p.nilaiTotal)
+      const entry = mapelMap.get(mapel)!
+      entry.nilaiUjian.push(nilai)
+      // Pisahkan UAS vs Harian/MID
+      if (p.ujian.jenisUjian === "UJIAN_SEMESTER") {
+        entry.nilaiUAS.push(nilai)
+      } else {
+        // ULANGAN_HARIAN dan UJIAN_TENGAH_SEMESTER (MID)
+        entry.nilaiHarianMID.push(nilai)
+      }
     }
   }
 
@@ -136,7 +153,7 @@ async function hitungNilaiPerMapel(
     if (!dalamBulan(tanggalEfektif, bulan)) continue
     const mapel = p.tugas.mataPelajaran.nama
     if (!mapelMap.has(mapel)) {
-      mapelMap.set(mapel, { nilaiUjian: [], nilaiTugas: [] })
+      mapelMap.set(mapel, { nilaiUjian: [], nilaiTugas: [], nilaiUAS: [], nilaiHarianMID: [] })
     }
     // BUGFIX nilai-0: lihat catatan di atas — nilai tugas 0 harus dihitung.
     if (p.nilai !== null && p.nilai !== undefined) {
@@ -171,6 +188,29 @@ async function hitungNilaiPerMapel(
       nilaiGabungan = rataTugas
     }
 
+    // ── Hitung UAS + Harian/MID ──
+    const rataUAS =
+      data.nilaiUAS.length > 0
+        ? data.nilaiUAS.reduce((a, b) => a + b, 0) / data.nilaiUAS.length
+        : null
+
+    const rataHarianMID =
+      data.nilaiHarianMID.length > 0
+        ? data.nilaiHarianMID.reduce((a, b) => a + b, 0) / data.nilaiHarianMID.length
+        : null
+
+    // Nilai Akhir Mapel = (rataUAS + rataHarianMID) / 2
+    // Hanya dihitung jika keduanya ada. Jika salah satu tidak ada,
+    // gunakan yang ada (fallback).
+    let nilaiAkhirMapel: number | null = null
+    if (rataUAS !== null && rataHarianMID !== null) {
+      nilaiAkhirMapel = (rataUAS + rataHarianMID) / 2
+    } else if (rataUAS !== null) {
+      nilaiAkhirMapel = rataUAS
+    } else if (rataHarianMID !== null) {
+      nilaiAkhirMapel = rataHarianMID
+    }
+
     hasil.push({
       mataPelajaran: mapel,
       rataRataUjian: Math.round(rataUjian * 100) / 100,
@@ -178,6 +218,11 @@ async function hitungNilaiPerMapel(
       nilaiGabungan: Math.round(nilaiGabungan * 100) / 100,
       jumlahUjian: data.nilaiUjian.length,
       jumlahTugas: data.nilaiTugas.length,
+      rataUAS: rataUAS !== null ? Math.round(rataUAS * 100) / 100 : null,
+      rataHarianMID: rataHarianMID !== null ? Math.round(rataHarianMID * 100) / 100 : null,
+      nilaiAkhirMapel: nilaiAkhirMapel !== null ? Math.round(nilaiAkhirMapel * 100) / 100 : null,
+      pengkatrolanDiterapkan: false,
+      nilaiAkhirMapelAdj: nilaiAkhirMapel !== null ? Math.round(nilaiAkhirMapel * 100) / 100 : 0,
     })
   }
 
@@ -289,6 +334,7 @@ export async function getRekapRaporKelas(
             ujian: {
               select: {
                 waktuMulai: true,
+                jenisUjian: true,
                 mataPelajaran: { select: { nama: true } },
               },
             },
@@ -342,8 +388,8 @@ export async function getRekapRaporKelas(
       ])
 
     // --- Agregasi nilai per siswa di JavaScript ---
-    // Struktur: Map<siswaId, Map<mapel, { nilaiUjian[], nilaiTugas[] }>>
-    const nilaiPerSiswa = new Map<string, Map<string, { nilaiUjian: number[]; nilaiTugas: number[] }>>()
+    // Struktur: Map<siswaId, Map<mapel, { nilaiUjian[], nilaiTugas[], nilaiUAS[], nilaiHarianMID[] }>>
+    const nilaiPerSiswa = new Map<string, Map<string, { nilaiUjian: number[]; nilaiTugas: number[]; nilaiUAS: number[]; nilaiHarianMID: number[] }>>()
 
     for (const p of semuaPengerjaanUjian) {
       if (!dalamBulan(p.ujian.waktuMulai, bulan)) continue
@@ -353,11 +399,19 @@ export async function getRekapRaporKelas(
       const mapelMap = nilaiPerSiswa.get(p.siswaId)!
       const mapel = p.ujian.mataPelajaran.nama
       if (!mapelMap.has(mapel)) {
-        mapelMap.set(mapel, { nilaiUjian: [], nilaiTugas: [] })
+        mapelMap.set(mapel, { nilaiUjian: [], nilaiTugas: [], nilaiUAS: [], nilaiHarianMID: [] })
       }
       // BUGFIX nilai-0: nilai ujian 0 adalah nilai sah.
       if (p.nilaiTotal !== null && p.nilaiTotal !== undefined) {
-        mapelMap.get(mapel)!.nilaiUjian.push(Number(p.nilaiTotal))
+        const nilai = Number(p.nilaiTotal)
+        const entry = mapelMap.get(mapel)!
+        entry.nilaiUjian.push(nilai)
+        // Pisahkan UAS vs Harian/MID
+        if (p.ujian.jenisUjian === "UJIAN_SEMESTER") {
+          entry.nilaiUAS.push(nilai)
+        } else {
+          entry.nilaiHarianMID.push(nilai)
+        }
       }
     }
 
@@ -372,7 +426,7 @@ export async function getRekapRaporKelas(
       const mapelMap = nilaiPerSiswa.get(p.siswaId)!
       const mapel = p.tugas.mataPelajaran.nama
       if (!mapelMap.has(mapel)) {
-        mapelMap.set(mapel, { nilaiUjian: [], nilaiTugas: [] })
+        mapelMap.set(mapel, { nilaiUjian: [], nilaiTugas: [], nilaiUAS: [], nilaiHarianMID: [] })
       }
       // BUGFIX nilai-0: nilai tugas 0 adalah nilai sah.
       if (p.nilai !== null && p.nilai !== undefined) {
@@ -407,6 +461,26 @@ export async function getRekapRaporKelas(
           nilaiGabungan = rataTugas
         }
 
+        // ── Hitung UAS + Harian/MID ──
+        const rataUAS =
+          data.nilaiUAS.length > 0
+            ? data.nilaiUAS.reduce((a, b) => a + b, 0) / data.nilaiUAS.length
+            : null
+
+        const rataHarianMID =
+          data.nilaiHarianMID.length > 0
+            ? data.nilaiHarianMID.reduce((a, b) => a + b, 0) / data.nilaiHarianMID.length
+            : null
+
+        let nilaiAkhirMapel: number | null = null
+        if (rataUAS !== null && rataHarianMID !== null) {
+          nilaiAkhirMapel = (rataUAS + rataHarianMID) / 2
+        } else if (rataUAS !== null) {
+          nilaiAkhirMapel = rataUAS
+        } else if (rataHarianMID !== null) {
+          nilaiAkhirMapel = rataHarianMID
+        }
+
         hasil.push({
           mataPelajaran: mapel,
           rataRataUjian: Math.round(rataUjian * 100) / 100,
@@ -414,10 +488,60 @@ export async function getRekapRaporKelas(
           nilaiGabungan: Math.round(nilaiGabungan * 100) / 100,
           jumlahUjian: data.nilaiUjian.length,
           jumlahTugas: data.nilaiTugas.length,
+          rataUAS: rataUAS !== null ? Math.round(rataUAS * 100) / 100 : null,
+          rataHarianMID: rataHarianMID !== null ? Math.round(rataHarianMID * 100) / 100 : null,
+          nilaiAkhirMapel: nilaiAkhirMapel !== null ? Math.round(nilaiAkhirMapel * 100) / 100 : null,
+          pengkatrolanDiterapkan: false,
+          nilaiAkhirMapelAdj: nilaiAkhirMapel !== null ? Math.round(nilaiAkhirMapel * 100) / 100 : 0,
         })
       }
       hasil.sort((a, b) => a.mataPelajaran.localeCompare(b.mataPelajaran))
       rekapNilaiPerSiswa.set(siswaId, hasil)
+    }
+
+    // ========================================================
+    // PENGKATROLAN NILAI KELAS
+    // Jika ada nilai akhir mapel (UAS+Harian/MID) < 50, geser semua
+    // nilai akhir mapel di seluruh kelas agar nilai terendah = 50.
+    // ========================================================
+    const AMBANG_BATAS_PENGKATROLAN = 50
+
+    // Kumpulkan semua nilaiAkhirMapel yang non-null dari semua siswa
+    const semuaNilaiAkhir: number[] = []
+    for (const [, mapelList] of rekapNilaiPerSiswa.entries()) {
+      for (const m of mapelList) {
+        if (m.nilaiAkhirMapel !== null) {
+          semuaNilaiAkhir.push(m.nilaiAkhirMapel)
+        }
+      }
+    }
+
+    // Tentukan apakah pengkatrolan diperlukan
+    const nilaiTerendah = semuaNilaiAkhir.length > 0 ? Math.min(...semuaNilaiAkhir) : null
+    const selisihPengkatrolan =
+      nilaiTerendah !== null && nilaiTerendah < AMBANG_BATAS_PENGKATROLAN
+        ? AMBANG_BATAS_PENGKATROLAN - nilaiTerendah
+        : 0
+
+    // Terapkan pengkatrolan ke semua siswa
+    if (selisihPengkatrolan > 0) {
+      for (const [, mapelList] of rekapNilaiPerSiswa.entries()) {
+        for (const m of mapelList) {
+          if (m.nilaiAkhirMapel !== null) {
+            m.nilaiAkhirMapelAdj = Math.round((m.nilaiAkhirMapel + selisihPengkatrolan) * 100) / 100
+            m.pengkatrolanDiterapkan = true
+          }
+        }
+      }
+    } else {
+      // Tidak ada pengkatrolan — nilaiAkhirMapelAdj = nilaiAkhirMapel
+      for (const [, mapelList] of rekapNilaiPerSiswa.entries()) {
+        for (const m of mapelList) {
+          if (m.nilaiAkhirMapel !== null) {
+            m.nilaiAkhirMapelAdj = m.nilaiAkhirMapel
+          }
+        }
+      }
     }
 
     // --- Agregasi kehadiran per siswa di JavaScript ---
@@ -443,6 +567,7 @@ export async function getRekapRaporKelas(
     // Peringkat otomatis (1..N) dihitung dari rata-rata keseluruhan di kelas,
     // disimpan terpisah dari `ranking` manual yang diisi wali kelas/admin.
     const rataPerSiswa = new Map<string, number>()
+    const rataAdjPerSiswa = new Map<string, number>()
     for (const siswa of siswaList) {
       const nilaiMapel = rekapNilaiPerSiswa.get(siswa.id) || []
       const rata =
@@ -451,6 +576,14 @@ export async function getRekapRaporKelas(
             nilaiMapel.length
           : 0
       rataPerSiswa.set(siswa.id, rata)
+      // Rata-rata nilai akhir (UAS+Harian/MID) setelah pengkatrolan
+      const nilaiAkhirList = nilaiMapel.filter((m) => m.nilaiAkhirMapel !== null)
+      const rataAdj =
+        nilaiAkhirList.length > 0
+          ? nilaiAkhirList.reduce((acc, m) => acc + m.nilaiAkhirMapelAdj, 0) /
+            nilaiAkhirList.length
+          : 0
+      rataAdjPerSiswa.set(siswa.id, rataAdj)
     }
     const urutRata = siswaList
       .slice()
@@ -472,11 +605,21 @@ export async function getRekapRaporKelas(
 
       const catatan = catatanPerSiswa.get(siswa.id) || null
 
+      // Rata-rata keseluruhan setelah pengkatrolan (jika ada)
+      const nilaiAkhirList = nilaiMapel.filter((m) => m.nilaiAkhirMapel !== null)
+      const rataKeseluruhanAdj =
+        nilaiAkhirList.length > 0
+          ? nilaiAkhirList.reduce((acc, m) => acc + m.nilaiAkhirMapelAdj, 0) / nilaiAkhirList.length
+          : 0
+
       return {
         siswaId: siswa.id,
         nama: siswa.user.nama,
         nisn: siswa.nisn,
         rataRataKeseluruhan: Math.round(rataKeseluruhan * 100) / 100,
+        rataRataKeseluruhanAdj: Math.round(rataKeseluruhanAdj * 100) / 100,
+        pengkatrolanDiterapkan: selisihPengkatrolan > 0,
+        selisihPengkatrolan: Math.round(selisihPengkatrolan * 100) / 100,
         jumlahMapel: nilaiMapel.length,
         nilaiMapel,
         kehadiran: `${persentase}%`,
@@ -509,6 +652,21 @@ export async function getRekapRaporKelas(
         bulan,
         jenisRapor: labelJenisRapor(bulan),
         totalSiswa: siswaList.length,
+        pengkatrolan: selisihPengkatrolan > 0
+          ? {
+              diterapkan: true,
+              nilaiTerendah: Math.round(nilaiTerendah! * 100) / 100,
+              selisih: Math.round(selisihPengkatrolan * 100) / 100,
+              ambangBatas: AMBANG_BATAS_PENGKATROLAN,
+              deskripsi: `Ada nilai di bawah ${AMBANG_BATAS_PENGKATROLAN}. Semua nilai akhir mapel digeser naik ${Math.round(selisihPengkatrolan * 100) / 100} poin agar nilai terendah mencapai ${AMBANG_BATAS_PENGKATROLAN}.`,
+            }
+          : {
+              diterapkan: false,
+              nilaiTerendah: nilaiTerendah !== null ? Math.round(nilaiTerendah * 100) / 100 : null,
+              selisih: 0,
+              ambangBatas: AMBANG_BATAS_PENGKATROLAN,
+              deskripsi: null,
+            },
         rekap,
       },
     }
@@ -841,6 +999,13 @@ export async function getRaporSiswa(
           nilaiPerMapel.length
         : 0
 
+    const nilaiAkhirList = nilaiPerMapel.filter((m) => m.nilaiAkhirMapel !== null)
+    const rataKeseluruhanAkhir =
+      nilaiAkhirList.length > 0
+        ? nilaiAkhirList.reduce((acc, m) => acc + (m.nilaiAkhirMapel ?? 0), 0) /
+          nilaiAkhirList.length
+        : 0
+
     return {
       success: true,
       message: "Rapor berhasil dimuat",
@@ -861,6 +1026,7 @@ export async function getRaporSiswa(
         jenisRapor: labelJenisRapor(raporBulan),
         nilaiPerMapel,
         rataRataKeseluruhan: Math.round(rataKeseluruhan * 100) / 100,
+        rataRataKeseluruhanAkhir: Math.round(rataKeseluruhanAkhir * 100) / 100,
         kehadiran,
         catatan: catatanRapor?.catatan || null,
         ranking: catatanRapor?.ranking || null,
@@ -967,6 +1133,13 @@ export async function getRaporAnak(
           nilaiPerMapel.length
         : 0
 
+    const nilaiAkhirList = nilaiPerMapel.filter((m) => m.nilaiAkhirMapel !== null)
+    const rataKeseluruhanAkhir =
+      nilaiAkhirList.length > 0
+        ? nilaiAkhirList.reduce((acc, m) => acc + (m.nilaiAkhirMapel ?? 0), 0) /
+          nilaiAkhirList.length
+        : 0
+
     return {
       success: true,
       message: "Rapor anak berhasil dimuat",
@@ -987,6 +1160,7 @@ export async function getRaporAnak(
         jenisRapor: labelJenisRapor(raporBulan),
         nilaiPerMapel,
         rataRataKeseluruhan: Math.round(rataKeseluruhan * 100) / 100,
+        rataRataKeseluruhanAkhir: Math.round(rataKeseluruhanAkhir * 100) / 100,
         kehadiran,
         catatan: catatanRapor?.catatan || null,
         ranking: catatanRapor?.ranking || null,

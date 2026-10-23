@@ -20,16 +20,20 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const { email, resetToken, newPassword, confirmPassword } = await request.json()
+    // `identifier` = email, nomor HP/WA, atau username. Field `email` lama
+    // tetap diterima agar integrasi yang sudah berjalan tidak rusak.
+    const { email, identifier, resetToken, newPassword, confirmPassword } =
+      await request.json()
+    const id = identifier ?? email
 
-    if (!email || !resetToken || !newPassword || !confirmPassword) {
+    if (!id || !resetToken || !newPassword || !confirmPassword) {
       return NextResponse.json(
         { success: false, message: "Semua data wajib dilengkapi" },
         { status: 400 }
       )
     }
 
-    const result = await resetPassword(email, resetToken, newPassword, confirmPassword)
+    const result = await resetPassword(id, resetToken, newPassword, confirmPassword)
     return NextResponse.json(result, { status: result.success ? 200 : 400 })
   } catch {
     return NextResponse.json(

@@ -8,6 +8,7 @@ import {
   getPendaftaranList,
   getPendaftaranDetail,
   verifikasiPendaftaran,
+  kirimPengingatPendaftaranTertahan,
 } from "@/actions/verifikasi";
 import {
   konfirmasiKontakWali,
@@ -72,6 +73,7 @@ import {
   Printer,
   PhoneCall,
   UserCheck,
+  Send,
 } from "lucide-react";
 import type { PendaftaranWithRelations } from "@/types";
 
@@ -426,6 +428,7 @@ export default function VerifikasiPendaftaranPage() {
     React.useState(false);
   const [isApproveConfirmOpen, setIsApproveConfirmOpen] = React.useState(false);
   const [processing, setProcessing] = React.useState(false);
+  const [isMengirimPengingat, setIsMengirimPengingat] = React.useState(false);
   const [selectedKelasTujuanId, setSelectedKelasTujuanId] = React.useState("");
 
   // Hanya render portal print setelah mount di client (document.body belum ada saat SSR).
@@ -555,6 +558,38 @@ export default function VerifikasiPendaftaranPage() {
       });
     } finally {
       setProcessing(false);
+    }
+  };
+
+  // Pengingat WhatsApp untuk pendaftaran yang TERJEDA (berkas belum lengkap).
+  // Tidak mengubah status — hanya mengabari wali apa yang masih kurang.
+  const handleKirimPengingat = async () => {
+    if (!detailData) return;
+    setIsMengirimPengingat(true);
+    try {
+      const result = await kirimPengingatPendaftaranTertahan(
+        detailData.pendaftaran.id,
+      );
+      toast({
+        title: result.success
+          ? "Pengingat WhatsApp Terkirim"
+          : "Pengingat Tidak Terkirim",
+        description: result.message,
+        variant: result.success ? undefined : ("destructive" as never),
+      });
+      if (result.success) {
+        await handleOpenDetail(detailData.pendaftaran.id);
+        fetchList();
+      }
+    } catch (error) {
+      console.error("Error saat mengirim pengingat pendaftaran:", error);
+      toast({
+        title: "Error",
+        description: "Gagal mengirim pengingat. Silakan coba lagi.",
+        variant: "destructive" as never,
+      });
+    } finally {
+      setIsMengirimPengingat(false);
     }
   };
 
@@ -1042,7 +1077,10 @@ export default function VerifikasiPendaftaranPage() {
                     <div className="col-span-2">
                       <DetailRow
                         label="Email"
-                        value={pendaftar.emailOrangTua}
+                        value={
+                          pendaftar.emailOrangTua ||
+                          "Tidak diisi — notifikasi via WhatsApp"
+                        }
                       />
                     </div>
                     {pendaftar.alamatOrangTua && (
@@ -1407,8 +1445,42 @@ export default function VerifikasiPendaftaranPage() {
                   <Printer className="h-4 w-4 mr-1.5" />
                   Cetak / Download PDF
                 </Button>
-                {detailData?.pendaftaran.status === "MENUNGGU_VERIFIKASI" ? (
+                {detailData?.pendaftaran.status === "MENUNGGU_PEMBAYARAN" ? (
                   <>
+                    <p className="text-xs font-medium text-slate-500 py-2">
+                      Pendaftaran tertahan menunggu pembayaran / kelengkapan
+                      berkas dari wali.
+                    </p>
+                    <Button
+                      type="button"
+                      onClick={() => void handleKirimPengingat()}
+                      disabled={isMengirimPengingat}
+                      className="rounded-xl min-h-[44px] text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      {isMengirimPengingat ? (
+                        <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                      ) : (
+                        <Send className="h-4 w-4 mr-1.5" />
+                      )}
+                      Kirim Pengingat WhatsApp
+                    </Button>
+                  </>
+                ) : detailData?.pendaftaran.status === "MENUNGGU_VERIFIKASI" ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void handleKirimPengingat()}
+                      disabled={isMengirimPengingat}
+                      className="rounded-xl min-h-[44px] text-xs font-bold"
+                    >
+                      {isMengirimPengingat ? (
+                        <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                      ) : (
+                        <Send className="h-4 w-4 mr-1.5" />
+                      )}
+                      Pengingat WA
+                    </Button>
                     <Button
                       type="button"
                       variant="destructive"

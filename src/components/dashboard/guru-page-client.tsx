@@ -109,7 +109,8 @@ export default function KelolaGuruPage() {
 
   const handleAddGuru = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!nama.trim() || !email.trim()) return
+    // Cukup salah satu kontak: email ATAU No. HP/WhatsApp (boleh keduanya).
+    if (!nama.trim() || (!email.trim() && !noHp.trim())) return
 
     setSubmitting(true)
     try {
@@ -132,7 +133,7 @@ export default function KelolaGuruPage() {
 
       toast({
         title: "Akun Guru Berhasil Dibuat! 🎉",
-        description: `Akun untuk ${nama} telah terdaftar. Kredensial dikirim ke email.`,
+        description: `Akun untuk ${nama} telah terdaftar. Kredensial dikirim ke WhatsApp/email terdaftar.`,
       })
       setIsAddOpen(false)
       setNama("")
@@ -518,15 +519,17 @@ export default function KelolaGuruPage() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-700">Alamat Email Resmi *</label>
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-700">Alamat Email Resmi</label>
               <Input
                 type="email"
                 placeholder="yusuf@anshorussunnah.sch.id"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="h-11 rounded-xl text-sm"
-                required
               />
+              <p className="text-[11px] text-slate-400">
+                Boleh dikosongkan jika No. WhatsApp sudah diisi.
+              </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -541,13 +544,18 @@ export default function KelolaGuruPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-slate-700">No. WhatsApp / HP</label>
+                <label className="text-xs font-semibold uppercase tracking-wider text-slate-700">No. WhatsApp / HP (disarankan)</label>
                 <Input
+                  type="tel"
+                  inputMode="tel"
                   placeholder="081234567..."
                   value={noHp}
                   onChange={(e) => setNoHp(e.target.value)}
                   className="h-11 rounded-xl text-sm"
                 />
+                <p className="text-[11px] text-slate-400">
+                  Kredensial login dikirim lewat WhatsApp. Isi email ATAU nomor ini.
+                </p>
               </div>
             </div>
 

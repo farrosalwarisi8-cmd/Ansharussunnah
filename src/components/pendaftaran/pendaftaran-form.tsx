@@ -233,7 +233,7 @@ function draftDariServer(input: {
 
   return {
     version: DRAFT_SCHEMA_VERSION,
-    draftId: formValues.emailOrangTua || "draft",
+    draftId: formValues.emailOrangTua || formValues.noHpOrangTua || "draft",
     resumeToken: input.resumeToken,
     lastStep: input.lastStep,
     formValues,
@@ -426,7 +426,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
 
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = setTimeout(() => {
-      const draftId = formValues.emailOrangTua || "draft"
+      const draftId = formValues.emailOrangTua || formValues.noHpOrangTua || "draft"
       const hasilLokal = simpanDraftLokal({
         draftId,
         resumeToken: draftResumeToken,
@@ -1172,6 +1172,11 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
               <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">
                 Informasi Kontak Orang Tua
               </h3>
+              <p className="text-xs text-muted-foreground mb-3">
+                Isi <strong>minimal salah satu</strong> — No. HP/WhatsApp atau email.
+                Notifikasi pendaftaran, pembayaran, dan akun login dikirim ke
+                WhatsApp, jadi nomor HP sangat disarankan.
+              </p>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="lg:col-span-2">
                   <Label htmlFor="namaOrangTua">
@@ -1191,15 +1196,20 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
                 </div>
                 <div>
                   <Label htmlFor="noHpOrangTua">
-                    No. HP Orang Tua{" "}
-                    <span className="text-destructive">*</span>
+                    No. HP / WhatsApp Orang Tua{" "}
+                    <span className="text-muted-foreground">(disarankan)</span>
                   </Label>
                   <Input
                     id="noHpOrangTua"
                     type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
                     placeholder="08xxxxxxxxxx"
                     {...register("noHpOrangTua")}
                   />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Disarankan — notifikasi utama dikirim lewat WhatsApp.
+                  </p>
                   {errors.noHpOrangTua && (
                     <p className="text-xs text-destructive mt-1">
                       {errors.noHpOrangTua.message}
@@ -1208,14 +1218,19 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
                 </div>
                 <div>
                   <Label htmlFor="emailOrangTua">
-                    Email <span className="text-destructive">*</span>
+                    Email <span className="text-muted-foreground">(opsional)</span>
                   </Label>
                   <Input
                     id="emailOrangTua"
                     type="email"
+                    inputMode="email"
+                    autoComplete="email"
                     placeholder="email@contoh.com"
                     {...register("emailOrangTua")}
                   />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Boleh dikosongkan jika sudah mengisi No. HP/WhatsApp.
+                  </p>
                   {errors.emailOrangTua && (
                     <p className="text-xs text-destructive mt-1">
                       {errors.emailOrangTua.message}

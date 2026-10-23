@@ -31,6 +31,11 @@ import {
   type RekapSppFilterValues,
 } from "@/lib/validations/akuntansi"
 import { sendEmail, buildTagihanSppEmail } from "@/lib/email"
+import {
+  sendPembayaranSppWhatsapp,
+  sendTagihanSppWhatsapp,
+} from "@/lib/whatsapp"
+import { normalisasiNoHp } from "@/lib/kontak"
 import { validasiUrlEksternal } from "@/lib/validations/external-url"
 import { getPengaturanPPDB } from "@/lib/biaya-ppdb-server"
 import type { ActionResponse } from "@/types"
@@ -62,6 +67,94 @@ export type HasilGenerateSpp = {
   totalSiswaTerproses: number
   totalDilewati: number
   laporanPerJenjang: LaporanGenerateSpp
+  /** Jumlah pesan WhatsApp tagihan yang berhasil dikirim ke wali. */
+  totalWhatsappTerkirim?: number
+  /** Jumlah nomor wali yang menjadi target notifikasi tagihan. */
+  totalPenerimaWhatsapp?: number
+}
+
+/**
+ * Nomor WhatsApp wali dari relasi siswa → orang tua, sudah dinormalisasi
+ * (`62…`) dan dideduplikasi. Nomor kosong/tidak valid dilewati.
+ */
+function noHpWaliUnik(
+  relasi?: Array<{ orangTua: { noHp: string | null } | null }> | null
+): string[] {
+  const unik = new Set<string>()
+  for (const rel of relasi ?? []) {
+    const noHp = normalisasiNoHp(rel.orangTua?.noHp)
+    if (noHp) unik.add(noHp)
+  }
+  return [...unik]
+}
+
+/**
+ * Kabarkan hasil verifikasi pembayaran SPP ke wali via WhatsApp.
+ *
+ * Best-effort: kegagalan WA TIDAK boleh membatalkan konfirmasi pembayaran yang
+ * sudah tersimpan. Pemanggil tidak perlu menunggu/memeriksa hasilnya.
+ */
+async function kirimNotifikasiPembayaranSpp(params: {
+  tagihanId: string
+  nominalDibayar: number
+  totalTerbayar: number
+  sisaTunggakan: number
+  statusBaru: StatusTagihan
+  /** Kunci idempotency — satu pembayaran hanya dikabarkan sekali. */
+  idempotencyKey: string
+}): Promise<{ terkirim: number; target: number }> {
+  try {
+    const tagihan = await prisma.tagihanSiswa.findUnique({
+      where: { id: params.tagihanId },
+      select: {
+        namaTagihan: true,
+        bulan: true,
+        tahun: true,
+        siswa: {
+          select: {
+            user: { select: { nama: true } },
+            orangTua: { select: { orangTua: { select: { noHp: true } } } },
+          },
+        },
+      },
+    })
+    if (!tagihan) return { terkirim: 0, target: 0 }
+
+    const daftarNoHp = noHpWaliUnik(tagihan.siswa.orangTua)
+    if (daftarNoHp.length === 0) return { terkirim: 0, target: 0 }
+
+    const bulanLabel = tagihan.bulan
+      ? `${BULAN_NAMES[tagihan.bulan]} ${tagihan.tahun ?? ""}`.trim()
+      : tagihan.namaTagihan
+    const waktu = new Date().toLocaleString("id-ID", {
+      dateStyle: "long",
+      timeStyle: "short",
+    })
+    const lunas = params.statusBaru === StatusTagihan.SUDAH_BAYAR
+
+    let terkirim = 0
+    for (const noHp of daftarNoHp) {
+      const hasil = await sendPembayaranSppWhatsapp({
+        noHp,
+        namaSiswa: tagihan.siswa.user.nama,
+        bulanLabel,
+        nominalDibayar: params.nominalDibayar,
+        totalTerbayar: params.totalTerbayar,
+        sisaTunggakan: params.sisaTunggakan,
+        lunas,
+        waktu,
+        idempotencyKey: `${params.idempotencyKey}:${noHp}`,
+      }).catch((err) => {
+        console.error("Gagal kirim WA konfirmasi pembayaran SPP:", err)
+        return { success: false as const }
+      })
+      if (hasil?.success) terkirim += 1
+    }
+    return { terkirim, target: daftarNoHp.length }
+  } catch (error) {
+    console.error("Gagal menyiapkan WA konfirmasi pembayaran SPP:", error)
+    return { terkirim: 0, target: 0 }
+  }
 }
 
 // ========================================================
@@ -227,6 +320,27 @@ export async function generateTagihanSppInternal(
     // Jatuh tempo diset otomatis tanggal 10 bulan tersebut
     const jatuhTempo = new Date(tahun, bulan - 1, 10, 23, 59, 59)
 
+    // Tagihan yang SUDAH ada pada periode ini akan dilewati skipDuplicates.
+    // Id-nya dibaca dulu supaya notifikasi WhatsApp hanya dikirim untuk
+    // tagihan yang benar-benar BARU — menekan "Generate" dua kali tidak
+    // mengirim pesan tagihan yang sama lagi.
+    const sudahAdaSet = new Set(
+      (
+        await prisma.tagihanSiswa.findMany({
+          where: {
+            siswaId: { in: scopeSiswa.map((s) => s.id) },
+            bulan,
+            tahun,
+            deleted_at: null,
+          },
+          select: { siswaId: true },
+        })
+      ).map((t) => t.siswaId)
+    )
+
+    // Nominal efektif per siswa — dipakai sebagai isi pesan WhatsApp.
+    const nominalPerSiswa = new Map<string, number>()
+
     // Bangun data tagihan untuk SEMUA siswa sekaligus, lalu tulis dalam SATU
     // query createMany (skipDuplicates). Menggantikan ~2N query berurutan
     // (findFirst + create per siswa) yang memakan banyak slot koneksi
@@ -280,6 +394,7 @@ export async function generateTagihanSppInternal(
         jatuhTempo,
         status: StatusTagihan.BELUM_BAYAR,
       })
+      nominalPerSiswa.set(siswa.id, Number(nominalSpp))
 
       const laporan = laporanMap.get(jenjangKey)
       if (laporan) {
@@ -301,14 +416,90 @@ export async function generateTagihanSppInternal(
     const totalSiswaTerproses = hasil.count
     const totalDilewati = scopeSiswa.length - hasil.count
 
+    // ---- Notifikasi WhatsApp tagihan baru ke wali ----
+    // Best-effort: kegagalan WA tidak membatalkan tagihan yang sudah terbit.
+    // Hanya tagihan BARU (bukan yang dilewati karena sudah ada) yang dikirim.
+    let totalWhatsappTerkirim = 0
+    let totalPenerimaWhatsapp = 0
+    const siswaBaruIds = scopeSiswa
+      .filter((s) => !sudahAdaSet.has(s.id) && nominalPerSiswa.has(s.id))
+      .map((s) => s.id)
+
+    if (siswaBaruIds.length > 0) {
+      try {
+        const rekening = await getPengaturanPPDB()
+        const bulanLabel = `${BULAN_NAMES[bulan]} ${tahun}`
+        const jatuhTempoLabel = jatuhTempo.toLocaleDateString("id-ID", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        })
+        const siswaKontak = await prisma.siswa.findMany({
+          where: { id: { in: siswaBaruIds }, deleted_at: null },
+          select: {
+            id: true,
+            user: { select: { nama: true } },
+            orangTua: {
+              select: { orangTua: { select: { noHp: true } } },
+            },
+          },
+        })
+
+        const tugas: Array<{ noHp: string; namaSiswa: string; nominal: number }> = []
+        for (const siswa of siswaKontak) {
+          const nominal = nominalPerSiswa.get(siswa.id) ?? 0
+          for (const noHp of noHpWaliUnik(siswa.orangTua)) {
+            tugas.push({ noHp, namaSiswa: siswa.user.nama, nominal })
+          }
+        }
+        totalPenerimaWhatsapp = tugas.length
+
+        const KONKURENSI_WA = 5
+        for (let i = 0; i < tugas.length; i += KONKURENSI_WA) {
+          const batch = tugas.slice(i, i + KONKURENSI_WA)
+          const hasilBatch = await Promise.all(
+            batch.map((t) =>
+              sendTagihanSppWhatsapp({
+                noHp: t.noHp,
+                namaSiswa: t.namaSiswa,
+                bulanLabel,
+                nominal: t.nominal,
+                jatuhTempo: jatuhTempoLabel,
+                bankNama: rekening.bankNama,
+                bankNoRekening: rekening.bankNoRekening,
+                bankAtasNama: rekening.bankAtasNama,
+                idempotencyKey: `tagihan-spp:${tahun}-${bulan}:${t.noHp}`,
+              }).catch((err) => {
+                console.error("Gagal kirim WA tagihan SPP:", err)
+                return { success: false as const }
+              })
+            )
+          )
+          for (const res of hasilBatch) {
+            if (res?.success) totalWhatsappTerkirim += 1
+          }
+        }
+      } catch (error) {
+        // Notifikasi bukan bagian dari transaksi tagihan — catat saja.
+        console.error("Gagal mengirim WA tagihan SPP:", error)
+      }
+    }
+
     revalidatePath("/dashboard/keuangan")
     return {
       success: true,
-      message: `Pembuatan tagihan selesai. Terproses: ${totalSiswaTerproses} siswa, Dilewati (sudah ada/tanpa tarif): ${totalDilewati}`,
+      message:
+        `Pembuatan tagihan selesai. Terproses: ${totalSiswaTerproses} siswa, `
+        + `Dilewati (sudah ada/tanpa tarif): ${totalDilewati}.`
+        + (totalPenerimaWhatsapp > 0
+            ? ` Notifikasi WhatsApp terkirim ke ${totalWhatsappTerkirim} dari ${totalPenerimaWhatsapp} nomor wali.`
+            : " Tidak ada nomor WhatsApp wali untuk tagihan baru."),
       data: {
         totalSiswaTerproses,
         totalDilewati,
         laporanPerJenjang: Array.from(laporanMap.values()),
+        totalWhatsappTerkirim,
+        totalPenerimaWhatsapp,
       },
     }
   } catch (error: unknown) {
@@ -428,6 +619,8 @@ export type HasilGenerateSppKhusus = {
   totalDiproses: number
   totalDilewati: number
   totalEmailTerkirim: number
+  /** Jumlah pesan WhatsApp tagihan yang berhasil dikirim ke wali. */
+  totalWhatsappTerkirim?: number
   rincian: Array<{
     siswaId: string
     nama: string
@@ -478,7 +671,9 @@ export async function generateTagihanSppKhusus(
         kelas: { select: { nama: true, jenjang: { select: { nama: true } } } },
         orangTua: {
           include: {
-            orangTua: { select: { user: { select: { nama: true, email: true } } } },
+            orangTua: {
+              select: { noHp: true, user: { select: { nama: true, email: true } } },
+            },
           },
         },
       },
@@ -491,6 +686,7 @@ export async function generateTagihanSppKhusus(
     const rincian: HasilGenerateSppKhusus["rincian"] = []
     const dataTagihan: Prisma.TagihanSiswaCreateManyInput[] = []
     const targetEmail: Array<{ to: string; namaSiswa: string; nominal: number }> = []
+    const targetWa: Array<{ noHp: string; namaSiswa: string; nominal: number }> = []
 
     for (const siswaId of siswaIds) {
       const nominal = nominalMap.get(siswaId)!
@@ -528,6 +724,11 @@ export async function generateTagihanSppKhusus(
       for (const email of penerima.keys()) {
         targetEmail.push({ to: email, namaSiswa: siswa.user.nama, nominal })
       }
+
+      // Penerima WhatsApp: nomor HP wali (kanal utama untuk info pembayaran).
+      for (const noHp of noHpWaliUnik(siswa.orangTua)) {
+        targetWa.push({ noHp, namaSiswa: siswa.user.nama, nominal })
+      }
     }
 
     const hasil = dataTagihan.length
@@ -556,6 +757,7 @@ export async function generateTagihanSppKhusus(
     }
 
     let totalEmailTerkirim = 0
+    let totalWhatsappTerkirim = 0
     if (kirimEmail) {
       // Rekening tujuan diambil dari konfigurasi DB (PengaturanPPDB) supaya
       // perubahan rekening di panel admin ikut terkirim di email tagihan.
@@ -596,6 +798,38 @@ export async function generateTagihanSppKhusus(
           if (res?.success) totalEmailTerkirim += 1
         }
       }
+
+      // WhatsApp juga dikirim (kanal utama wali). Kegagalan WA tidak
+      // menggagalkan penerbitan tagihan yang sudah tersimpan.
+      const jatuhTempoLabel = jatuhTempo.toLocaleDateString("id-ID", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      })
+      for (let i = 0; i < targetWa.length; i += KONKURENSI_KIRIM) {
+        const batch = targetWa.slice(i, i + KONKURENSI_KIRIM)
+        const hasilBatch = await Promise.all(
+          batch.map((t) =>
+            sendTagihanSppWhatsapp({
+              noHp: t.noHp,
+              namaSiswa: t.namaSiswa,
+              bulanLabel: `${bulanLabel} ${tahun}`,
+              nominal: t.nominal,
+              jatuhTempo: jatuhTempoLabel,
+              bankNama: rekening.bankNama,
+              bankNoRekening: rekening.bankNoRekening,
+              bankAtasNama: rekening.bankAtasNama,
+              idempotencyKey: `tagihan-spp:${tahun}-${bulan}:${t.noHp}`,
+            }).catch((err) => {
+              console.error("Gagal kirim WA tagihan SPP khusus:", err)
+              return { success: false as const }
+            })
+          )
+        )
+        for (const res of hasilBatch) {
+          if (res?.success) totalWhatsappTerkirim += 1
+        }
+      }
     }
 
     revalidatePath("/dashboard/keuangan")
@@ -607,11 +841,13 @@ export async function generateTagihanSppKhusus(
         + `Dilewati (sudah ada / tidak ditemukan): ${totalDilewati}.`
         + (kirimEmail
             ? ` Email terkirim langsung ke ${totalEmailTerkirim} dari ${targetEmail.length} penerima.`
+              + ` WhatsApp terkirim ke ${totalWhatsappTerkirim} dari ${targetWa.length} nomor wali.`
             : ""),
       data: {
         totalDiproses: totalDibuat,
         totalDilewati,
         totalEmailTerkirim,
+        totalWhatsappTerkirim,
         rincian,
       },
     }
@@ -980,6 +1216,19 @@ export async function konfirmasiPembayaranSppOlehAdmin(
       { timeout: 10000, maxWait: 3000 }
     )
 
+    // Kabarkan hasil verifikasi ke wali via WhatsApp (best-effort). Hanya
+    // untuk pembayaran yang DISETUJUI — penolakan belum perlu dikabarkan.
+    if (disetujui) {
+      await kirimNotifikasiPembayaranSpp({
+        tagihanId: tagihan.id,
+        nominalDibayar: nominalPembayaranIni,
+        totalTerbayar: hasil.totalTerbayar,
+        sisaTunggakan: hasil.sisaTunggakan,
+        statusBaru: hasil.statusTagihanBaru,
+        idempotencyKey: `bayar-spp:${pembayaranId}`,
+      })
+    }
+
     revalidatePath("/dashboard/keuangan")
     return {
       success: true,
@@ -1084,6 +1333,17 @@ export async function konfirmasiPembayaranSppManual(
     )
 
     const sisaTunggakan = Math.max(0, nominalTagihan - hasil.totalDibayarSetelahIni)
+
+    // Kabarkan pembayaran manual (termasuk pelunasan) ke wali via WhatsApp.
+    await kirimNotifikasiPembayaranSpp({
+      tagihanId,
+      nominalDibayar: Number(nominalDibayar),
+      totalTerbayar: hasil.totalDibayarSetelahIni,
+      sisaTunggakan,
+      statusBaru: hasil.statusTagihanBaru,
+      idempotencyKey: `bayar-spp-manual:${tagihanId}:${Date.now()}`,
+    })
+
     revalidatePath("/dashboard/keuangan")
     return {
       success: true,

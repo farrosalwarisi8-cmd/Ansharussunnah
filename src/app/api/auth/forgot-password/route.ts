@@ -25,16 +25,22 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const { email } = await request.json()
+    // `identifier` = email, nomor HP/WA, atau username. Field `email` lama
+    // tetap diterima agar integrasi yang sudah berjalan tidak rusak.
+    const { email, identifier } = await request.json()
+    const id = identifier ?? email
 
-    if (!email) {
+    if (!id) {
       return NextResponse.json(
-        { success: false, message: "Email wajib diisi" },
+        {
+          success: false,
+          message: "Email, nomor HP/WhatsApp, atau username wajib diisi",
+        },
         { status: 400 }
       )
     }
 
-    const result = await requestPasswordReset(email)
+    const result = await requestPasswordReset(id)
     return NextResponse.json(result, { status: result.success ? 200 : 400 })
   } catch {
     return NextResponse.json(

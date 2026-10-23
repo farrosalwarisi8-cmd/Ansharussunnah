@@ -3,11 +3,21 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { deriveUniqueUsername } from "@/lib/username";
+import {
+  deriveUniqueUsername,
+  deriveUniqueUsernameFromPhone,
+} from "@/lib/username";
 import { requireGuru, requireGuruAdmin } from "@/lib/auth";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { generateSecurePassword } from "@/lib/password";
 import { sendEmail, buildKredensialGuruEmail } from "@/lib/email";
+import { sendKredensialGuruWhatsapp } from "@/lib/whatsapp";
+import {
+  emailInternalAkun,
+  formatNoHpTampil,
+  normalisasiEmail,
+  normalisasiNoHp,
+} from "@/lib/kontak";
 import { guruCocokKelas } from "@/lib/guru-kelas-gender";
 import {
   createAkunGuruSchema,
@@ -47,18 +57,61 @@ export async function createAkunGuru(
       };
     }
 
-    const { nama, email, nip, jabatan, noHp, jenisKelamin, isAdmin } =
-      validated.data;
+    const { nama, nip, jabatan, jenisKelamin, isAdmin } = validated.data;
+
+    // Kontak guru: cukup salah satu (email atau No. HP/WA), boleh keduanya.
+    // Nilainya disimpan kanonik supaya login lewat nomor HP selalu menemukan
+    // akun yang sama, apa pun format yang diketik admin (0812… / +62 812…).
+    const email = normalisasiEmail(validated.data.email) || null;
+    const noHp = normalisasiNoHp(validated.data.noHp) || null;
+
+    // Supabase Auth tetap butuh identitas berbentuk email. Guru tanpa email
+    // memakai alamat internal yang tidak pernah dikirimi pesan; login-nya
+    // lewat nomor HP sebagai username (lihat src/actions/auth.ts).
+    let emailAkun = email;
+    if (!emailAkun) {
+      const dasar = emailInternalAkun("guru", nama);
+      emailAkun = dasar;
+      let suffix = 2;
+      while (
+        await prisma.user.findFirst({
+          where: { email: emailAkun },
+          select: { id: true },
+        })
+      ) {
+        emailAkun = dasar.replace("@", `${suffix}@`);
+        suffix += 1;
+      }
+    }
+
+    const identitasLogin = email ?? formatNoHpTampil(noHp);
 
     // Cek duplikasi email untuk role yang sama
-    const existingEmail = await prisma.user.findFirst({
-      where: { email, role: Role.GURU },
-    });
-    if (existingEmail) {
-      return {
-        success: false,
-        message: "Email sudah terdaftar untuk role Guru",
-      };
+    if (email) {
+      const existingEmail = await prisma.user.findFirst({
+        where: { email, role: Role.GURU },
+      });
+      if (existingEmail) {
+        return {
+          success: false,
+          message: "Email sudah terdaftar untuk role Guru",
+        };
+      }
+    }
+
+    // Satu nomor HP hanya boleh menunjuk satu akun guru: login memakai nomor,
+    // jadi nomor ganda membuat pemiliknya tidak bisa dipastikan.
+    if (noHp) {
+      const existingNoHp = await prisma.guru.findFirst({
+        where: { noHp, deleted_at: null },
+        select: { user: { select: { nama: true } } },
+      });
+      if (existingNoHp) {
+        return {
+          success: false,
+          message: `No. HP/WhatsApp sudah dipakai guru lain (${existingNoHp.user.nama})`,
+        };
+      }
     }
 
     // Cek duplikasi NIP jika diisi
@@ -105,7 +158,7 @@ export async function createAkunGuru(
 
     const { data: authData, error: authError } =
       await supabaseAdmin.auth.admin.createUser({
-        email,
+        email: emailAkun,
         password,
         email_confirm: true, // Langsung verified
         user_metadata: {
@@ -122,7 +175,7 @@ export async function createAkunGuru(
           await supabaseAdmin.auth.admin.listUsers({
             perPage: 1000,
           });
-        const matched = existingUsers.users.find((u) => u.email === email);
+        const matched = existingUsers.users.find((u) => u.email === emailAkun);
         if (!matched)
           throw new Error("Gagal memetakan akun auth guru yang sudah ada");
         authId = matched.id;
@@ -145,8 +198,11 @@ export async function createAkunGuru(
         async (tx) => {
           const user = await tx.user.create({
             data: {
-              email,
-              username: await deriveUniqueUsername(tx, email),
+              email: emailAkun,
+              // Tanpa email: username = nomor HP kanonik → login via HP.
+              username: email
+                ? await deriveUniqueUsername(tx, email)
+                : await deriveUniqueUsernameFromPhone(tx, noHp!),
               nama,
               role: "GURU",
               authId,
@@ -197,31 +253,61 @@ export async function createAkunGuru(
       throw txError;
     }
 
-    // Kirim kredensial via email LANGSUNG ke provider (tanpa antrean outbox)
-    // dan tunggu hasilnya agar admin menerima status jujur. Akun SUDAH tercommit
-    // — kegagalan email tidak membatalkan akun, hanya dilaporkan apa adanya
-    // (tanpa password di log/response).
-    let emailTerkirim = false;
-    let emailError: string | null = null;
-    try {
-      const hasilEmail = await sendEmail({
-        to: email,
-        subject: "Akun Guru Baru — Anshorussunnah",
-        html: buildKredensialGuruEmail({
+    // Kirim kredensial. Urutan kanal: WHATSAPP dulu (utama), email cadangan.
+    // Keduanya dikirim LANGSUNG ke provider dan ditunggu hasilnya agar admin
+    // menerima status jujur. Akun SUDAH tercommit — kegagalan notifikasi tidak
+    // membatalkan akun, hanya dilaporkan apa adanya (tanpa password di log).
+    let kanalTerkirim: "whatsapp" | "email" | null = null;
+    const errorNotifikasi: string[] = [];
+
+    if (noHp) {
+      try {
+        const hasilWa = await sendKredensialGuruWhatsapp({
+          noHp,
           nama,
-          email,
+          identitasLogin,
+          email: email ?? undefined,
           password,
-        }),
-      });
-      emailTerkirim = hasilEmail.success === true;
-      if (!hasilEmail.success) {
-        emailError = hasilEmail.error;
-        console.error("Email kredensial guru gagal dikirim:", hasilEmail.error);
+          // Satu akun guru hanya dikirimi satu kali, walau action diulang.
+          idempotencyKey: `wa-kredensial-guru:${result.userId}`,
+        });
+        if (hasilWa.success) {
+          kanalTerkirim = "whatsapp";
+        } else {
+          errorNotifikasi.push(`WhatsApp: ${hasilWa.error}`);
+          console.error("WhatsApp kredensial guru gagal dikirim:", hasilWa.error);
+        }
+      } catch (err) {
+        errorNotifikasi.push(
+          `WhatsApp: ${err instanceof Error ? err.message : "gagal dikirim"}`,
+        );
+        console.error("Gagal mengirim WhatsApp kredensial guru:", err);
       }
-    } catch (err) {
-      emailTerkirim = false;
-      emailError = err instanceof Error ? err.message : "tidak diketahui";
-      console.error("Gagal mengirim email kredensial guru:", err);
+    }
+
+    if (!kanalTerkirim && email) {
+      try {
+        const hasilEmail = await sendEmail({
+          to: email,
+          subject: "Akun Guru Baru — Anshorussunnah",
+          html: buildKredensialGuruEmail({
+            nama,
+            email,
+            password,
+          }),
+        });
+        if (hasilEmail.success) {
+          kanalTerkirim = "email";
+        } else {
+          errorNotifikasi.push(`Email: ${hasilEmail.error}`);
+          console.error("Email kredensial guru gagal dikirim:", hasilEmail.error);
+        }
+      } catch (err) {
+        errorNotifikasi.push(
+          `Email: ${err instanceof Error ? err.message : "gagal dikirim"}`,
+        );
+        console.error("Gagal mengirim email kredensial guru:", err);
+      }
     }
 
     revalidatePath("/dashboard/guru");
@@ -233,9 +319,11 @@ export async function createAkunGuru(
       success: true,
       message:
         `Akun guru "${nama}" berhasil dibuat. ` +
-        (emailTerkirim
-          ? `Kredensial terkirim langsung ke ${email}.`
-          : `Email kredensial belum berhasil dikirim${emailError ? ` (${emailError})` : ""} — sampaikan kredensial ke ${email} secara manual.`) +
+        (kanalTerkirim === "whatsapp"
+          ? `Kredensial terkirim ke WhatsApp ${formatNoHpTampil(noHp)}.`
+          : kanalTerkirim === "email"
+            ? `Kredensial terkirim ke ${email}.`
+            : `Kredensial belum berhasil dikirim${errorNotifikasi.length > 0 ? ` (${errorNotifikasi.join("; ")})` : ""} — sampaikan kredensial untuk ${identitasLogin} secara manual.`) +
         infoPenugasan,
       data: { userId: result.userId },
     };
@@ -288,6 +376,25 @@ export async function updateAkunGuru(
       return { success: false, message: "Profil guru tidak ditemukan" };
     }
 
+    // Nomor HP harus unik antar-guru: login menerima nomor HP, jadi nomor
+    // ganda membuat pemilik akun tidak bisa dipastikan.
+    const noHpBaru =
+      validated.data.noHp !== undefined
+        ? normalisasiNoHp(validated.data.noHp) || null
+        : undefined
+    if (noHpBaru && noHpBaru !== user.guru.noHp) {
+      const pemakaiNoHp = await prisma.guru.findFirst({
+        where: { noHp: noHpBaru, deleted_at: null, id: { not: user.guru.id } },
+        select: { user: { select: { nama: true } } },
+      })
+      if (pemakaiNoHp) {
+        return {
+          success: false,
+          message: `No. HP/WhatsApp sudah dipakai guru lain (${pemakaiNoHp.user.nama})`,
+        }
+      }
+    }
+
     // Cek duplikasi NIP jika diubah
     if (validated.data.nip && validated.data.nip !== user.guru.nip) {
       const existingNip = await prisma.guru.findUnique({
@@ -321,9 +428,11 @@ export async function updateAkunGuru(
               validated.data.jabatan !== undefined
                 ? validated.data.jabatan
                 : undefined,
+            // Simpan kanonik (62…) agar login lewat nomor HP menemukan akun
+            // yang sama, apa pun format yang diketik admin.
             noHp:
               validated.data.noHp !== undefined
-                ? validated.data.noHp
+                ? normalisasiNoHp(validated.data.noHp) || null
                 : undefined,
             jenisKelamin:
               validated.data.jenisKelamin !== undefined

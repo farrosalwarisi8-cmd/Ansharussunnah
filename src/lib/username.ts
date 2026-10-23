@@ -18,6 +18,26 @@ export async function deriveUniqueUsername(
   email: string
 ): Promise<string | null> {
   const base = email.split("@")[0].replace(/[^a-z0-9._-]/g, "").toLowerCase()
+  return cariUsernameUnik(db, base)
+}
+
+/**
+ * Username untuk akun wali yang mendaftar TANPA email: nomor HP kanonik
+ * (`62…`, lihat src/lib/kontak.ts). Login menerima username, jadi wali cukup
+ * mengetik nomor HP/WA-nya di kolom "Username atau Email".
+ */
+export async function deriveUniqueUsernameFromPhone(
+  db: UsernameDb,
+  noHp: string
+): Promise<string | null> {
+  const base = noHp.replace(/\D/g, "")
+  return cariUsernameUnik(db, base)
+}
+
+async function cariUsernameUnik(
+  db: UsernameDb,
+  base: string
+): Promise<string | null> {
   if (!base) return null
 
   let candidate = base

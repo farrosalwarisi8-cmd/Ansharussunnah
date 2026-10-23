@@ -53,7 +53,10 @@ export default function LoginForm() {
       }
       router.refresh()
     } else {
-      setError(result.message || "Gagal masuk. Periksa email dan password Anda.")
+      setError(
+        result.message ||
+          "Gagal masuk. Periksa username/email/no. HP dan password Anda.",
+      )
       setLoading(false)
     }
   }
@@ -84,7 +87,7 @@ export default function LoginForm() {
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-2">
           <Label htmlFor="email" className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-            Username atau Email
+            Username, Email, atau No. HP
           </Label>
           <div className="relative">
             <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
@@ -96,7 +99,7 @@ export default function LoginForm() {
               autoCorrect="off"
               autoComplete="username"
               spellCheck={false}
-              placeholder="username atau nama@sekolah.internal"
+              placeholder="username, email, atau 08xxxxxxxxxx"
               required
               className="pl-10 h-12 bg-slate-800/80 border-slate-700 text-white placeholder:text-slate-500 rounded-xl focus-visible:ring-yellow-500 text-base sm:text-sm"
             />

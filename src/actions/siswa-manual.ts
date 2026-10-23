@@ -17,7 +17,18 @@ import {
   type UpdateDataSiswaValues,
 } from "@/lib/validations/siswa-manual"
 import { siswaCocokKelas } from "@/lib/guru-kelas-gender"
-import { deriveUniqueUsername } from "@/lib/username"
+import {
+  deriveUniqueUsername,
+  deriveUniqueUsernameFromPhone,
+} from "@/lib/username"
+import {
+  emailInternalAkun,
+  formatNoHpTampil,
+  isEmailInternal,
+  normalisasiEmail,
+  normalisasiNoHp,
+} from "@/lib/kontak"
+import { sendKredensialManualWhatsapp } from "@/lib/whatsapp"
 import { toUserFriendlyError } from "@/lib/prisma-error"
 import { sendEmail, buildPemberitahuanRoleBaruEmail } from "@/lib/email"
 import { runAfterResponse } from "@/lib/after-response"
@@ -83,7 +94,30 @@ export async function createSiswaManual(
       .replace(/\s+/g, ".")
     const emailSiswa = data.emailSiswa || `${cleanNama}@sekolah.internal`
 
-    const emailOrtu = data.emailOrangTua.toLowerCase().trim()
+    // Kontak wali: email atau No. HP/WA (boleh keduanya). Nilai disimpan
+    // kanonik agar login lewat nomor HP menemukan akun yang sama.
+    const emailOrtu = normalisasiEmail(data.emailOrangTua) || null
+    const noHpOrtu = normalisasiNoHp(data.noHpOrangTua) || null
+    const identitasLoginWali = emailOrtu ?? formatNoHpTampil(noHpOrtu)
+
+    // Supabase Auth tetap butuh identitas berbentuk email. Wali tanpa email
+    // memakai alamat internal (tidak pernah dikirimi pesan); login-nya lewat
+    // nomor HP sebagai username.
+    let emailAkunOrtu = emailOrtu
+    if (!emailAkunOrtu) {
+      const dasar = emailInternalAkun("ortu", data.namaOrangTua)
+      emailAkunOrtu = dasar
+      let suffix = 2
+      while (
+        await prisma.user.findFirst({
+          where: { email: emailAkunOrtu },
+          select: { id: true },
+        })
+      ) {
+        emailAkunOrtu = dasar.replace("@", `${suffix}@`)
+        suffix += 1
+      }
+    }
 
     // Cek duplikasi email siswa untuk role yang sama
     const existingSiswa = await prisma.user.findFirst({ where: { email: emailSiswa, role: Role.SISWA } })
@@ -91,8 +125,35 @@ export async function createSiswaManual(
       return { success: false, message: "Email siswa sudah terdaftar dalam sistem" }
     }
 
-    // Cek duplikasi email orang tua untuk role yang sama
-    const existingOrtu = await prisma.user.findFirst({ where: { email: emailOrtu, role: Role.ORANG_TUA } })
+    // Akun wali yang sudah ada: dicocokkan lewat email ATAU nomor HP. Tanpa
+    // pencarian lewat nomor HP, setiap pendaftaran manual "Nomor HP saja"
+    // membuat akun ganda untuk orang tua yang sama.
+    const ortuLamaLewatHp =
+      !emailOrtu && noHpOrtu
+        ? await prisma.orangTua.findFirst({
+            where: {
+              noHp: noHpOrtu,
+              deleted_at: null,
+              user: { role: Role.ORANG_TUA, deleted_at: null },
+            },
+            orderBy: { createdAt: "asc" },
+            select: { user: { select: { authId: true, email: true } } },
+          })
+        : null
+
+    const existingOrtu = emailAkunOrtu
+      ? await prisma.user.findFirst({ where: { email: emailAkunOrtu, role: Role.ORANG_TUA } })
+      : ortuLamaLewatHp
+        ? await prisma.user.findFirst({
+            where: { authId: ortuLamaLewatHp.user.authId, role: Role.ORANG_TUA },
+          })
+        : null
+
+    if (existingOrtu?.email) {
+      // Pakai identitas akun lama agar record DB tidak menunjuk email internal
+      // yang berbeda dari akun Auth yang di-reuse.
+      emailAkunOrtu = existingOrtu.email
+    }
 
     // ✅ Cek duplikasi NISN / NIS dengan siswa yang SUDAH ADA ATAU pendaftaran
     // aktif lain. Kolom nisn & nis di model Siswa @unique — dicek proaktif agar
@@ -167,7 +228,7 @@ export async function createSiswaManual(
       passwordOrangTua = generateSecurePassword(14)
       const { data: authOrtuData, error: authOrtuError } =
         await supabaseAdmin.auth.admin.createUser({
-          email: emailOrtu,
+          email: emailAkunOrtu,
           password: passwordOrangTua,
           email_confirm: true,
           user_metadata: {
@@ -182,7 +243,7 @@ export async function createSiswaManual(
           const { data: existingUsers } = await supabaseAdmin.auth.admin.listUsers({
             perPage: 1000,
           })
-          const matched = existingUsers.users.find((u) => u.email === emailOrtu)
+          const matched = existingUsers.users.find((u) => u.email === emailAkunOrtu)
           if (!matched) {
             return { success: false, message: "Gagal memetakan akun auth orang tua yang sudah ada" }
           }
@@ -260,7 +321,7 @@ export async function createSiswaManual(
         if (!userOrtu) {
           // Fallback: cek by email (handle case where authId berbeda tapi email sama)
           userOrtu = await tx.user.findFirst({
-            where: { email: emailOrtu, role: Role.ORANG_TUA },
+            where: { email: emailAkunOrtu, role: Role.ORANG_TUA },
           })
           if (userOrtu) {
             await tx.user.update({
@@ -273,7 +334,7 @@ export async function createSiswaManual(
         if (!userOrtu) {
           // Cek by email khusus role ORANG_TUA
           const existingOrtuByEmail = await tx.user.findFirst({
-            where: { email: emailOrtu, role: Role.ORANG_TUA },
+            where: { email: emailAkunOrtu, role: Role.ORANG_TUA },
           })
           if (existingOrtuByEmail) {
             userOrtu = existingOrtuByEmail
@@ -286,8 +347,11 @@ export async function createSiswaManual(
             // Jangan reuse user role lain, buat terpisah
             userOrtu = await tx.user.create({
               data: {
-                email: emailOrtu,
-                username: await deriveUniqueUsername(tx, emailOrtu),
+                email: emailAkunOrtu,
+                // Tanpa email: username = nomor HP kanonik → login via HP.
+                username: emailOrtu
+                  ? await deriveUniqueUsername(tx, emailOrtu)
+                  : await deriveUniqueUsernameFromPhone(tx, noHpOrtu!),
                 nama: data.namaOrangTua,
                 role: Role.ORANG_TUA,
                 authId: authOrtuId,
@@ -298,7 +362,7 @@ export async function createSiswaManual(
                   : { mustChangePassword: true }),
                 orangTua: {
                   create: {
-                    noHp: data.noHpOrangTua,
+                    noHp: noHpOrtu,
                     alamat: data.alamatOrangTua || data.alamatSiswa,
                   },
                 },
@@ -450,15 +514,15 @@ export async function createSiswaManual(
     // untuk skenario reuse — user memakai password lama.
     // Dikirim LANGSUNG ke provider lewat runAfterResponse: tidak memblokir
     // response, tapi runtime tetap menahan instance sampai pengiriman selesai.
-    if (ortuAlreadyExisted && ortuRecordBaruDibuat) {
+    if (ortuAlreadyExisted && ortuRecordBaruDibuat && emailOrtu) {
       runAfterResponse(async () => {
         try {
           const hasilEmail = await sendEmail({
-            to: emailOrtu,
+            to: emailAkunOrtu,
             subject: "Akun Orang Tua Baru Ditambahkan — Ansharussunnah",
             html: buildPemberitahuanRoleBaruEmail({
               nama: data.namaOrangTua,
-              email: emailOrtu,
+              email: emailAkunOrtu,
               roleBaru: "Orang Tua",
             }),
           })
@@ -471,7 +535,7 @@ export async function createSiswaManual(
       })
     }
 
-    if (siswaAkunSudahAda) {
+    if (siswaAkunSudahAda && !isEmailInternal(emailSiswa)) {
       runAfterResponse(async () => {
         try {
           const hasilEmail = await sendEmail({
@@ -492,9 +556,51 @@ export async function createSiswaManual(
       })
     }
 
+    // Kredensial ke wali: WHATSAPP adalah kanal utama pendaftaran manual.
+    // Dikirim SETELAH commit dan bersifat best-effort — akun sudah sah, jadi
+    // kegagalan pengiriman hanya dilaporkan ke admin (password tetap tampil
+    // sekali di layar admin sebagai jalur cadangan).
+    // Jika akun siswa sudah ada sebelumnya, tidak ada password baru untuk
+    // dikirim — admin cukup menautkan akun lama.
+    let kredensialWaTerkirim = false
+    let errorKredensialWa: string | null = null
+    if (noHpOrtu && prismaSiswaUserId && !siswaAkunSudahAda) {
+      try {
+        const hasilWa = await sendKredensialManualWhatsapp({
+          noHpOrangTua: noHpOrtu,
+          namaOrangTua: data.namaOrangTua,
+          namaSiswa: data.namaLengkap,
+          kelasNama: kelas.nama,
+          identitasLoginWali,
+          passwordOrangTua,
+          emailSiswa,
+          passwordSiswa,
+          // Satu siswa manual hanya dikirimi satu kali.
+          idempotencyKey: `wa-kredensial-manual:${prismaSiswaUserId}`,
+        })
+        kredensialWaTerkirim = hasilWa.success
+        if (!hasilWa.success) {
+          errorKredensialWa = hasilWa.error
+          console.error(
+            "WhatsApp kredensial siswa manual gagal dikirim:",
+            hasilWa.error,
+          )
+        }
+      } catch (err) {
+        errorKredensialWa = err instanceof Error ? err.message : "gagal dikirim"
+        console.error("Gagal mengirim WhatsApp kredensial siswa manual:", err)
+      }
+    }
+
     return {
       success: true,
-      message: `Akun siswa "${data.namaLengkap}" berhasil dibuat.`,
+      message:
+        `Akun siswa "${data.namaLengkap}" berhasil dibuat.` +
+        (kredensialWaTerkirim
+          ? ` Kredensial terkirim ke WhatsApp ${formatNoHpTampil(noHpOrtu)}.`
+          : noHpOrtu && prismaSiswaUserId && !siswaAkunSudahAda
+            ? ` Kredensial belum berhasil dikirim via WhatsApp${errorKredensialWa ? ` (${errorKredensialWa})` : ""} — sampaikan password di layar ini kepada wali.`
+            : ""),
       data: {
         siswaUserId: prismaSiswaUserId,
         // Jangan tampilkan password yang TIDAK pernah diterapkan ke auth (reuse).

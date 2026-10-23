@@ -17,6 +17,9 @@ import {
   getPengaturanPPDB,
 } from "@/lib/biaya-ppdb-server"
 import { sendPendaftaranBerhasilEmail } from "@/lib/email"
+import { sendPendaftaranBerhasilWhatsapp } from "@/lib/whatsapp"
+import { kirimNotifikasiWali } from "@/lib/notifikasi-wali"
+import { normalisasiEmail, normalisasiNoHp } from "@/lib/kontak"
 import { runAfterResponse } from "@/lib/after-response"
 import { hitungTokenAksesExpiraAt, hashTokenAkses } from "@/lib/pendaftaran-token"
 import { hashTokenAkses as hashResumeToken } from "@/lib/pendaftaran-token"
@@ -130,27 +133,31 @@ export async function createPendaftaran(
     }
 
     const data = validation.data
-    const emailOrtu = data.emailOrangTua.toLowerCase().trim()
+    // Kontak wali: minimal salah satu terisi (dijamin schema). Nilai disimpan
+    // dalam bentuk kanonik: email lowercase, nomor HP 62… .
+    const emailOrtu = normalisasiEmail(data.emailOrangTua) || null
+    const noHpOrtu = normalisasiNoHp(data.noHpOrangTua) || null
+    const kunciKontak = emailOrtu
+      ? `create-pendaftaran-email:${emailOrtu}`
+      : `create-pendaftaran-hp:${noHpOrtu}`
 
-    // ✅ Batas pendaftaran per EMAIL PENERIMA (bukan hanya per IP).
-    // Setiap pendaftaran yang berhasil memicu satu email ke emailOrangTua.
-    // Rate limit per-IP saja tidak cukup: penyerang cukup berganti IP untuk
-    // membanjiri satu alamat korban dengan email (harassment / pemborosan kuota
-    // email sekolah). Batas per-penerima inilah yang benar-benar menahan
-    // dampaknya. Longgar agar keluarga dengan banyak anak tetap aman.
-    const MAX_PENDAFTARAN_PER_EMAIL_PER_HARI = 10
-    const limiterPerEmail = await rateLimitAsync(
-      `create-pendaftaran-email:${emailOrtu}`,
-      {
-        maxRequests: MAX_PENDAFTARAN_PER_EMAIL_PER_HARI,
-        windowMs: 24 * 60 * 60 * 1000,
-      }
-    )
+    // ✅ Batas pendaftaran per PENERIMA (bukan hanya per IP).
+    // Setiap pendaftaran yang berhasil memicu satu notifikasi ke kontak wali
+    // (WhatsApp utama, email cadangan). Rate limit per-IP saja tidak cukup:
+    // penyerang cukup berganti IP untuk membanjiri satu nomor/alamat korban
+    // dengan pesan (harassment / pemborosan kuota gateway sekolah). Batas
+    // per-penerima inilah yang benar-benar menahan dampaknya. Longgar agar
+    // keluarga dengan banyak anak tetap aman.
+    const MAX_PENDAFTARAN_PER_KONTAK_PER_HARI = 10
+    const limiterPerKontak = await rateLimitAsync(kunciKontak, {
+      maxRequests: MAX_PENDAFTARAN_PER_KONTAK_PER_HARI,
+      windowMs: 24 * 60 * 60 * 1000,
+    })
 
-    if (!limiterPerEmail.success) {
+    if (!limiterPerKontak.success) {
       return {
         success: false,
-        message: `Terlalu banyak pendaftaran dari email ini dalam 24 jam terakhir (maksimal ${MAX_PENDAFTARAN_PER_EMAIL_PER_HARI}). Mohon hubungi admin sekolah jika Anda perlu mendaftar lebih dari itu.`,
+        message: `Terlalu banyak pendaftaran dari kontak ini dalam 24 jam terakhir (maksimal ${MAX_PENDAFTARAN_PER_KONTAK_PER_HARI}). Mohon hubungi admin sekolah jika Anda perlu mendaftar lebih dari itu.`,
       }
     }
 
@@ -248,9 +255,23 @@ export async function createPendaftaran(
     //   npx prisma migrate diff --from-schema-datasource prisma/schema.prisma \
     //     --to-schema-datamodel prisma/schema.prisma --script
     // Harus keluar "This is an empty migration".
+    //
+    // Identitas kontak: email ATAU nomor HP. Pendaftaran tanpa email tidak
+    // boleh terlewat dari pengecekan duplikat, jadi kedua kontak yang terisi
+    // dicocokkan sekaligus (OR).
+    const kontakCocok: Prisma.PendaftaranWhereInput[] = []
+    if (emailOrtu) {
+      kontakCocok.push({
+        emailOrangTua: { equals: emailOrtu, mode: "insensitive" },
+      })
+    }
+    if (noHpOrtu) {
+      kontakCocok.push({ noHpOrangTua: noHpOrtu })
+    }
+
     const duplikatAktif = await prisma.pendaftaran.findFirst({
       where: {
-        emailOrangTua: { equals: emailOrtu, mode: "insensitive" },
+        ...(kontakCocok.length > 0 ? { OR: kontakCocok } : {}),
         jenjangTujuanId: data.jenjangTujuanId,
         deleted_at: null,
         status: {
@@ -263,8 +284,8 @@ export async function createPendaftaran(
     if (duplikatAktif) {
       const pesan =
         duplikatAktif.status === StatusPendaftaran.MENUNGGU_PEMBAYARAN
-          ? `Sudah ada pendaftaran aktif untuk email ini yang menunggu pembayaran. Gunakan nomor pendaftaran yang diterima saat mendaftar untuk melanjutkan pembayaran dan upload bukti transfer.`
-          : `Sudah ada pendaftaran aktif untuk email ini yang sedang diverifikasi admin. Gunakan nomor pendaftaran yang diterima saat mendaftar untuk mengecek status.`
+          ? `Sudah ada pendaftaran aktif untuk kontak ini yang menunggu pembayaran. Gunakan nomor pendaftaran yang diterima saat mendaftar untuk melanjutkan pembayaran dan upload bukti transfer.`
+          : `Sudah ada pendaftaran aktif untuk kontak ini yang sedang diverifikasi admin. Gunakan nomor pendaftaran yang diterima saat mendaftar untuk mengecek status.`
       return { success: false, message: pesan }
     }
 
@@ -429,8 +450,10 @@ export async function createPendaftaran(
                 nisn: data.nisn,
                 noHpSiswa: data.noHpSiswa || null,
                 namaOrangTua: data.namaOrangTua,
-                noHpOrangTua: data.noHpOrangTua,
-                emailOrangTua: data.emailOrangTua,
+                noHpOrangTua: noHpOrtu,
+                // NULL = pendaftar memilih jalur WhatsApp saja. Keputusan
+                // approval memakai email internal + username nomor HP.
+                emailOrangTua: emailOrtu,
                 // Kolom OTP legacy. Pendaftaran BARU tidak pernah mengisinya:
                 // email orang tua hanya data kontak, bukan bukti kepemilikan
                 // akun dan bukan gerbang apa pun. Gerbang penerimaan adalah
@@ -512,17 +535,19 @@ export async function createPendaftaran(
           }
         }
 
-        // Kirim email konfirmasi + instruksi melengkapi pembayaran & dokumen.
+        // Kirim konfirmasi + instruksi melengkapi pembayaran & dokumen.
+        // KANAL UTAMA = WhatsApp (Fonnte); email hanya cadangan bila nomor HP
+        // tidak diisi atau pengiriman WA gagal.
+        //
         // Dijadwalkan ke SETELAH commit: pendaftaran sudah pasti tersimpan, jadi
-        // email tidak boleh menunda atau menggagalkan pendaftaran - tapi juga
-        // tidak boleh hilang begitu response terkirim (lihat runAfterResponse).
-        // Email ini BUKA OTP: tidak ada kode, dan tidak ada gerbang pun yang
-        // bergantung padanya.
+        // notifikasi tidak boleh menunda atau menggagalkan pendaftaran - tapi
+        // juga tidak boleh hilang begitu response terkirim (lihat
+        // runAfterResponse). Notifikasi ini BUKAN OTP: tidak ada kode, dan tidak
+        // ada gerbang pun yang bergantung padanya.
         runAfterResponse(async () => {
           try {
-            const hasilEmail = await sendPendaftaranBerhasilEmail({
+            const isiNotifikasi = {
               namaOrangTua: data.namaOrangTua,
-              emailOrangTua: data.emailOrangTua,
               namaSiswa: data.namaLengkap,
               jenjangNama: hasil.jenjangNama,
               nomorPendaftaran: hasil.nomorPendaftaran,
@@ -533,19 +558,42 @@ export async function createPendaftaran(
               bankNoRekening: pengaturan.bankNoRekening,
               bankAtasNama: pengaturan.bankAtasNama,
               kontakWa: pengaturan.kontakWa,
-              namaKontakWa: pengaturan.namaKontakWa ?? null,
-              sudahUploadKartuKeluarga: Boolean(dokKK),
-              sudahUploadAkteLahir: Boolean(dokAkte),
-              sudahUploadPasFoto: Boolean(dokFoto),
+            }
+
+            const hasilNotif = await kirimNotifikasiWali({
+              noHp: noHpOrtu,
+              email: emailOrtu,
+              kirimWhatsapp: noHpOrtu
+                ? () =>
+                    sendPendaftaranBerhasilWhatsapp({
+                      ...isiNotifikasi,
+                      noHpOrangTua: noHpOrtu,
+                      sudahUploadKartuKeluarga: Boolean(dokKK),
+                      sudahUploadAkteLahir: Boolean(dokAkte),
+                      sudahUploadPasFoto: Boolean(dokFoto),
+                    })
+                : undefined,
+              kirimEmail: emailOrtu
+                ? () =>
+                    sendPendaftaranBerhasilEmail({
+                      ...isiNotifikasi,
+                      emailOrangTua: emailOrtu,
+                      namaKontakWa: pengaturan.namaKontakWa ?? null,
+                      sudahUploadKartuKeluarga: Boolean(dokKK),
+                      sudahUploadAkteLahir: Boolean(dokAkte),
+                      sudahUploadPasFoto: Boolean(dokFoto),
+                    })
+                : undefined,
             })
-            if (!hasilEmail.success) {
+
+            if (!hasilNotif.terkirim) {
               console.error(
-                `[email] Email konfirmasi pendaftaran ${hasil.nomorPendaftaran} gagal:`,
-                hasilEmail.error
+                `[notifikasi] Konfirmasi pendaftaran ${hasil.nomorPendaftaran} gagal dikirim:`,
+                hasilNotif.error
               )
             }
           } catch (error) {
-            console.error("Gagal kirim email konfirmasi pendaftaran:", error)
+            console.error("Gagal kirim konfirmasi pendaftaran:", error)
           }
         })
 

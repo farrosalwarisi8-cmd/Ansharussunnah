@@ -93,6 +93,7 @@ Gunakan sebagai panduan sebelum dan sesuai go-live.
 - [ ] `.env` **TIDAK** di-commit ke repository
 - [ ] `SUPABASE_SERVICE_ROLE_KEY` tidak pernah di-expose ke client-side
 - [ ] `RESEND_API_KEY` aman dan tidak di-share
+- [ ] `FONNTE_TOKEN` (WhatsApp gateway — kanal notifikasi utama) aman dan tidak di-share
 
 ### Authentication
 
@@ -100,6 +101,11 @@ Gunakan sebagai panduan sebelum dan sesuai go-live.
 - [ ] `mustChangePassword: true` bekerja untuk semua akun baru
 - [ ] Rate limiting aktif (Upstash Redis terkonfigurasi)
 - [ ] Login audit trail aktif (tabel `login_audits` terbuat)
+- [ ] Reset password bisa dipakai dengan **email, username, atau No. HP/WhatsApp**
+- [ ] `FONNTE_TOKEN` aktif & device tersambung — OTP lupa password untuk wali
+      tanpa email dikirim lewat WhatsApp (email hanya cadangan)
+- [ ] Uji manual: akun wali tanpa email (`ortu.*@sekolah.internal`) menerima OTP
+      WhatsApp dan berhasil mengganti password
 
 ### Storage & RLS
 
@@ -144,7 +150,7 @@ Gunakan sebagai panduan sebelum dan sesuai go-live.
 
 - [ ] Copy semua variabel dari `.env.example` ke Vercel Dashboard → Settings → Environment Variables
 - [ ] Set Environment: Production, Preview, Development (sesuai kebutuhan)
-- [ ] **Sensitif variables** (SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY, UPSTASH_*):
+- [ ] **Sensitif variables** (SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY, FONNTE_TOKEN, UPSTASH_*):
   - Set hanya untuk Production
   - Jangan set untuk Preview/Development
 

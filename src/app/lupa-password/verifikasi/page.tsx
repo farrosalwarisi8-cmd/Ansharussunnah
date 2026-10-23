@@ -17,7 +17,9 @@ import { Suspense } from "react"
 function VerifikasiOtpContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const email = searchParams.get("email") || ""
+  // `identifier` = email, nomor HP/WA, atau username. Parameter `email` lama
+  // tetap dibaca supaya tautan yang sudah terlanjur dibagikan tidak rusak.
+  const identifier = searchParams.get("identifier") || searchParams.get("email") || ""
 
   const [otp, setOtp] = React.useState("")
   const [loading, setLoading] = React.useState(false)
@@ -37,11 +39,11 @@ function VerifikasiOtpContent() {
     setLoading(true)
     setError(null)
 
-    const result = await verifyResetOtp(email, otp)
+    const result = await verifyResetOtp(identifier, otp)
 
     if (result.success && result.data) {
       router.push(
-        `/lupa-password/reset?email=${encodeURIComponent(email)}&token=${result.data.resetToken}`
+        `/lupa-password/reset?identifier=${encodeURIComponent(identifier)}&token=${result.data.resetToken}`
       )
     } else {
       setError(result.message)
@@ -53,7 +55,7 @@ function VerifikasiOtpContent() {
   const handleResend = async () => {
     setResendLoading(true)
     setError(null)
-    const result = await requestPasswordReset(email)
+    const result = await requestPasswordReset(identifier)
     if (result.success) {
       setCountdown(60)
       setOtp("")
@@ -63,10 +65,10 @@ function VerifikasiOtpContent() {
     setResendLoading(false)
   }
 
-  if (!email) {
+  if (!identifier) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <p className="text-gray-500">Email tidak ditemukan. Silakan mulai dari awal.</p>
+        <p className="text-gray-500">Identitas tidak ditemukan. Silakan mulai dari awal.</p>
       </div>
     )
   }
@@ -90,7 +92,7 @@ function VerifikasiOtpContent() {
             <CardTitle>Verifikasi Kode OTP</CardTitle>
             <CardDescription>
               Masukkan 6 digit kode yang dikirim ke{" "}
-              <strong>{email}</strong>
+              <strong>{identifier}</strong>
             </CardDescription>
           </CardHeader>
           <CardContent>

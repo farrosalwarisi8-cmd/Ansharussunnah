@@ -1,4 +1,13 @@
 // src/actions/password-reset.ts
+//
+// Reset password mandiri untuk SEMUA akun, termasuk wali yang mendaftar tanpa
+// email.
+//
+// Identitas yang diterima: email, username, atau No. HP/WhatsApp. Wali tanpa
+// email memakai nomor HP sebagai username dan email internal
+// (`*@sekolah.internal`, lihat src/lib/kontak.ts) yang tidak pernah bisa
+// dikirimi pesan — karena itu OTP dikirim lewat WhatsApp lebih dulu, dan email
+// hanya dipakai sebagai cadangan (lihat src/lib/notifikasi-wali.ts).
 
 "use server"
 
@@ -6,8 +15,19 @@ import prisma from "@/lib/prisma"
 import { createSupabaseAdmin } from "@/lib/supabase/admin"
 import { createOtpWithHash, verifyOtp } from "@/lib/otp"
 import { sendEmail, buildOtpEmail } from "@/lib/email"
+import { sendOtpWhatsapp, sendPasswordDiubahWhatsapp } from "@/lib/whatsapp"
+import { kirimNotifikasiWali } from "@/lib/notifikasi-wali"
+import {
+  emailValid,
+  formatNoHpTampil,
+  isEmailInternal,
+  normalisasiEmail,
+  normalisasiNoHp,
+  nomorHpValid,
+} from "@/lib/kontak"
 import { rateLimitAsyncStrict, getClientIpFromHeaders } from "@/lib/rate-limit"
 import type { ActionResponse } from "@/types"
+import type { Prisma } from "@prisma/client"
 import { revalidatePath } from "next/cache"
 
 const OTP_EXPIRY_MINUTES = parseInt(process.env.OTP_EXPIRY_MINUTES || "10")
@@ -29,8 +49,114 @@ const RATE_LIMIT_VERIFY_PER_IP = { maxRequests: 5, windowMs: 60 * 1000 }
 // berulang dari penyerang yang sempat memperoleh tokenId-nya.
 const RATE_LIMIT_RESET_PER_IP = { maxRequests: 10, windowMs: 5 * 60 * 1000 }
 
-export async function requestPasswordReset(
+const RE_USERNAME = /^[a-z0-9._-]{3,64}$/i
+
+const PESAN_IDENTITAS_TIDAK_VALID =
+  "Masukkan email, nomor HP/WhatsApp, atau username yang valid"
+
+const PESAN_GENERIK =
+  "Jika email, nomor HP/WhatsApp, atau username terdaftar, kode verifikasi akan dikirim dalam beberapa saat."
+
+interface PemilikAkun {
+  id: string
   email: string
+  nama: string
+  authId: string
+  aktif: boolean
+  /** Nomor HP/WA terdaftar (kanonik 62…), null bila tidak ada. */
+  noHp: string | null
+}
+
+/**
+ * Format waktu perubahan password untuk pesan notifikasi (selalu WIB, apa pun
+ * zona waktu server-nya).
+ */
+function formatWaktuWib(waktu: Date): string {
+  const tanggal = new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(waktu)
+  return `${tanggal} WIB`
+}
+
+/** Apakah input berbentuk email, nomor HP, atau username yang masuk akal. */
+function identifierValid(identifier: string): boolean {
+  const bersih = String(identifier ?? "").trim()
+  if (!bersih) return false
+  if (bersih.includes("@")) return emailValid(bersih)
+  if (nomorHpValid(bersih)) return true
+  return RE_USERNAME.test(bersih)
+}
+
+/**
+ * Susun filter Prisma untuk mencari pemilik akun dari identitas login.
+ *
+ * Semua bentuk dipakai sekaligus (OR) supaya pengguna tidak perlu tahu apakah
+ * akunnya terdaftar dengan email, username, atau nomor HP — persis seperti
+ * kolom login.
+ */
+function wherePemilikAkun(identifier: string): Prisma.UserWhereInput {
+  const bersih = String(identifier ?? "").trim()
+  const email = normalisasiEmail(bersih)
+  const noHp = nomorHpValid(bersih) ? normalisasiNoHp(bersih) : ""
+
+  // Username disimpan lowercase dan nomor HP tersimpan kanonik 62…, sedangkan
+  // pengguna biasa mengetik 08… . Kedua bentuk dicoba.
+  const username = Array.from(
+    new Set([bersih.toLowerCase(), ...(noHp ? [noHp] : [])])
+  )
+
+  const kemungkinan: Prisma.UserWhereInput[] = []
+  if (email.includes("@")) kemungkinan.push({ email })
+  kemungkinan.push({ username: { in: username } })
+  if (noHp) kemungkinan.push({ orangTua: { is: { noHp } } })
+
+  return { deleted_at: null, OR: kemungkinan }
+}
+
+/**
+ * Cari pemilik akun dari identitas login. `orderBy` dibuat deterministik agar
+ * permintaan OTP, verifikasi OTP, dan penyimpanan password baru selalu menyentuh
+ * baris user yang sama (satu orang bisa punya beberapa baris untuk role beda).
+ */
+async function cariPemilikAkun(
+  identifier: string
+): Promise<PemilikAkun | null> {
+  if (!identifierValid(identifier)) return null
+
+  const user = await prisma.user.findFirst({
+    where: wherePemilikAkun(identifier),
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      email: true,
+      nama: true,
+      authId: true,
+      aktif: true,
+      orangTua: { select: { noHp: true } },
+    },
+  })
+
+  if (!user) return null
+
+  return {
+    id: user.id,
+    email: user.email,
+    nama: user.nama,
+    authId: user.authId,
+    aktif: user.aktif,
+    // Nomor dari data wali adalah sumber utama; bila akun tidak punya baris
+    // OrangTua (mis. akun staf), tidak ada tujuan WhatsApp.
+    noHp: normalisasiNoHp(user.orangTua?.noHp) || null,
+  }
+}
+
+export async function requestPasswordReset(
+  identifier: string
 ): Promise<ActionResponse> {
   try {
     const ip = await getClientIpFromHeaders()
@@ -46,22 +172,14 @@ export async function requestPasswordReset(
       }
     }
 
-    const normalizedEmail = email.toLowerCase().trim()
-
-    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      return { success: false, message: "Format email tidak valid" }
+    if (!identifierValid(identifier)) {
+      return { success: false, message: PESAN_IDENTITAS_TIDAK_VALID }
     }
 
-    // Find any user record with this email (multiple roles may share the same auth)
-    const user = await prisma.user.findFirst({
-      where: { email: normalizedEmail, deleted_at: null },
-    })
+    const user = await cariPemilikAkun(identifier)
 
-    // ✅ generic response untuk meminimalkan email enumeration vulnerability
-    const genericSuccessResponse = {
-      success: true,
-      message: "Jika email terdaftar, kode verifikasi akan dikirim dalam beberapa saat.",
-    }
+    // ✅ Respons generik: tidak mengungkap apakah identitas terdaftar.
+    const genericSuccessResponse = { success: true, message: PESAN_GENERIK }
 
     if (!user || !user.aktif) {
       return genericSuccessResponse
@@ -80,8 +198,8 @@ export async function requestPasswordReset(
     })
 
     if (recentToken) {
-      // Jangan ungkap bahwa email terdaftar — balas dengan respons generik yang
-      // identik dengan kasus email tidak dikenal (anti email-enumeration).
+      // Jangan ungkap bahwa identitas terdaftar — balas dengan respons generik
+      // yang identik dengan kasus identitas tidak dikenal (anti-enumeration).
       return genericSuccessResponse
     }
 
@@ -103,25 +221,54 @@ export async function requestPasswordReset(
       },
     })
 
-    const hasilEmail = await sendEmail({
-      to: normalizedEmail,
-      jenisEmail: "reset_password",
-      // Satu email OTP per token — retry event tidak menumpuk OTP baru.
-      idempotencyKey: `reset-otp:${tokenBaru.id}`,
-      subject: "Kode Verifikasi Reset Password",
-      html: buildOtpEmail({
-        nama: user.nama,
-        kodeOtp: plainOtp,
-        expiryMinutes: OTP_EXPIRY_MINUTES,
-      }),
+    // Kanal: WhatsApp lebih dulu (satu-satunya kanal untuk akun tanpa email
+    // sungguhan), email hanya cadangan. Alamat internal `*@sekolah.internal`
+    // TIDAK PERNAH dikirimi email karena tidak ada mailbox-nya — percobaan
+    // kirim ke sana hanya membuang kuota provider.
+    const emailTujuan = isEmailInternal(user.email)
+      ? null
+      : normalisasiEmail(user.email)
+    const noHpTujuan = user.noHp
+
+    const hasilKirim = await kirimNotifikasiWali({
+      noHp: noHpTujuan,
+      email: emailTujuan,
+      kirimWhatsapp: noHpTujuan
+        ? () =>
+            sendOtpWhatsapp({
+              noHp: noHpTujuan,
+              nama: user.nama,
+              kodeOtp: plainOtp,
+              expiryMinutes: OTP_EXPIRY_MINUTES,
+              // Satu token OTP hanya menghasilkan satu pesan WA.
+              idempotencyKey: `reset-otp-wa:${tokenBaru.id}`,
+            })
+        : undefined,
+      kirimEmail: emailTujuan
+        ? () =>
+            sendEmail({
+              to: emailTujuan,
+              jenisEmail: "reset_password",
+              // Satu email OTP per token — retry event tidak menumpuk OTP baru.
+              idempotencyKey: `reset-otp:${tokenBaru.id}`,
+              subject: "Kode Verifikasi Reset Password",
+              html: buildOtpEmail({
+                nama: user.nama,
+                kodeOtp: plainOtp,
+                expiryMinutes: OTP_EXPIRY_MINUTES,
+              }),
+            })
+        : undefined,
     })
 
-    if (!hasilEmail.success) {
+    if (!hasilKirim.terkirim) {
+      // Tidak ada kanal yang berhasil: token dibatalkan supaya tidak ada kode
+      // "hidup" yang tidak pernah diterima pemilik akun.
       await prisma.passwordResetToken.update({
         where: { id: tokenBaru.id },
         data: { digunakan: true },
       })
-      console.error("Email OTP gagal dikirim:", hasilEmail.error)
+      console.error("OTP reset password gagal dikirim:", hasilKirim.error)
     }
 
     return genericSuccessResponse
@@ -135,7 +282,7 @@ export async function requestPasswordReset(
 }
 
 export async function verifyResetOtp(
-  email: string,
+  identifier: string,
   otp: string
 ): Promise<ActionResponse<{ resetToken: string }>> {
   try {
@@ -151,16 +298,11 @@ export async function verifyResetOtp(
       }
     }
 
-    const normalizedEmail = email.toLowerCase().trim()
-
     if (!otp || !/^\d{6}$/.test(otp)) {
       return { success: false, message: "Kode OTP harus berupa 6 digit angka" }
     }
 
-    // Find any user record with this email (multiple roles may share the same auth)
-    const user = await prisma.user.findFirst({
-      where: { email: normalizedEmail, deleted_at: null },
-    })
+    const user = await cariPemilikAkun(identifier)
 
     if (!user) {
       return { success: false, message: "Kode verifikasi tidak valid" }
@@ -220,7 +362,7 @@ export async function verifyResetOtp(
 }
 
 export async function resetPassword(
-  email: string,
+  identifier: string,
   resetTokenId: string,
   newPassword: string,
   confirmPassword: string
@@ -239,8 +381,6 @@ export async function resetPassword(
       }
     }
 
-    const normalizedEmail = email.toLowerCase().trim()
-
     if (newPassword.length < 8) {
       return { success: false, message: "Password minimal harus 8 karakter" }
     }
@@ -256,10 +396,7 @@ export async function resetPassword(
       return { success: false, message: "Konfirmasi password baru tidak cocok" }
     }
 
-    // Find any user record with this email (multiple roles may share the same auth)
-    const user = await prisma.user.findFirst({
-      where: { email: normalizedEmail, deleted_at: null },
-    })
+    const user = await cariPemilikAkun(identifier)
 
     if (!user) {
       return { success: false, message: "Token reset tidak valid" }
@@ -302,24 +439,49 @@ export async function resetPassword(
 
     await prisma.$transaction(
       async (tx) => {
-      await tx.passwordResetToken.updateMany({
-        where: { userId: user.id, digunakan: false },
-        data: { digunakan: true },
-      })
+        await tx.passwordResetToken.updateMany({
+          where: { userId: user.id, digunakan: false },
+          data: { digunakan: true },
+        })
 
-      await tx.user.updateMany({
-        where: { authId: user.authId },
-        data: {
-          mustChangePassword: false,
-          lastPasswordChange: new Date(),
-        },
-      })
+        await tx.user.updateMany({
+          where: { authId: user.authId },
+          data: {
+            mustChangePassword: false,
+            lastPasswordChange: new Date(),
+          },
+        })
       },
       { timeout: 8000, maxWait: 3000 }
     )
 
     // Revalidate layout agar mustChangePassword guard di sisi klien ikut ter-update
     revalidatePath("/", "layout")
+
+    // Notifikasi keamanan (best-effort): password SUDAH tersimpan, jadi
+    // kegagalan WhatsApp tidak boleh mengubah hasil reset menjadi error.
+    // Akun tanpa nomor HP tidak punya tujuan WA — reset lewat email tetap sah.
+    if (user.noHp) {
+      try {
+        const hasilNotifikasi = await sendPasswordDiubahWhatsapp({
+          noHp: user.noHp,
+          nama: user.nama,
+          identitasLogin: formatNoHpTampil(user.noHp),
+          waktu: formatWaktuWib(new Date()),
+          // Satu token reset hanya menghasilkan satu notifikasi, walaupun
+          // fungsi ini dipanggil ulang dengan token yang sama.
+          idempotencyKey: `wa-password-diubah:${resetTokenId}`,
+        })
+        if (!hasilNotifikasi.success) {
+          console.error(
+            "Notifikasi WhatsApp password diubah gagal:",
+            hasilNotifikasi.error
+          )
+        }
+      } catch (error: unknown) {
+        console.error("Notifikasi WhatsApp password diubah gagal:", error)
+      }
+    }
 
     return {
       success: true,

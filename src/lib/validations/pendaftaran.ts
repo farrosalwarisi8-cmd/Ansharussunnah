@@ -1,6 +1,7 @@
 // src/lib/validations/pendaftaran.ts
 
 import { z } from "zod"
+import { emailValid, nomorHpValid } from "@/lib/kontak"
 
 export const pendaftaranSchema = z
   .object({
@@ -49,14 +50,22 @@ export const pendaftaranSchema = z
     namaOrangTua: z
       .string()
       .min(3, "Nama orang tua minimal 3 karakter"),
+    // Kontak wali: No. HP/WhatsApp ATAU email — minimal salah satu, keduanya
+    // boleh diisi. WhatsApp adalah kanal notifikasi utama, jadi nomor HP
+    // disarankan; email tidak lagi wajib (lihat superRefine di bawah).
+    // Nilai dinormalisasi di sini supaya yang tersimpan selalu bentuk kanonik
+    // (62… untuk HP, lowercase untuk email), apa pun format yang diketik.
     noHpOrangTua: z
       .string()
-      .min(10, "No HP minimal 10 digit")
-      .max(15, "No HP maksimal 15 digit")
-      .regex(/^[0-9+]+$/, "No HP hanya boleh berisi angka"),
+      .optional()
+      .refine(
+        (val) => !val || nomorHpValid(val),
+        "No. HP/WhatsApp tidak valid (contoh: 081234567890)"
+      ),
     emailOrangTua: z
       .string()
-      .email("Format email tidak valid"),
+      .optional()
+      .refine((val) => !val || emailValid(val), "Format email tidak valid"),
     alamatOrangTua: z
       .string()
       .optional(),
@@ -97,6 +106,26 @@ export const pendaftaranSchema = z
   })
   .superRefine((data, ctx) => {
     const kewarganegaraan = data.kewarganegaraan || "WNI"
+
+    // Wajib ada SATU kontak yang bisa dihubungi. Pendaftar bebas memilih jalur
+    // WhatsApp (disarankan) atau email; begitu salah satu terisi, yang lain
+    // boleh dikosongkan.
+    const punyaNoHp = (data.noHpOrangTua ?? "").trim().length > 0
+    const punyaEmail = (data.emailOrangTua ?? "").trim().length > 0
+    if (!punyaNoHp && !punyaEmail) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Isi minimal salah satu: No. HP/WhatsApp (disarankan) atau email orang tua",
+        path: ["noHpOrangTua"],
+      })
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Isi minimal salah satu: No. HP/WhatsApp (disarankan) atau email orang tua",
+        path: ["emailOrangTua"],
+      })
+    }
 
     // Validasi NIK Ayah: wajib diisi 16 digit jika status = MASIH_HIDUP dan WNI
     if (data.statusAyahKandung === "MASIH_HIDUP" && kewarganegaraan === "WNI") {
@@ -171,6 +200,7 @@ export const pendaftaranSchema = z
   })
 
 export type PendaftaranFormValues = z.infer<typeof pendaftaranSchema>
+
 
 export const uploadBuktiTransferSchema = z.object({
   nomorPendaftaran: z.string().min(1, "Nomor pendaftaran wajib diisi"),

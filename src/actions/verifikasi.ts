@@ -3,7 +3,18 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { deriveUniqueUsername } from "@/lib/username";
+import { deriveUniqueUsername, deriveUniqueUsernameFromPhone } from "@/lib/username";
+import {
+  emailInternalWali,
+  formatNoHpTampil,
+  normalisasiNoHp,
+} from "@/lib/kontak";
+import {
+  sendKredensialWhatsapp,
+  sendPendaftaranDitolakWhatsapp,
+  sendPengingatPendaftaranWhatsapp,
+} from "@/lib/whatsapp";
+import { kirimNotifikasiWali } from "@/lib/notifikasi-wali";
 import { siswaCocokKelas } from "@/lib/guru-kelas-gender";
 import { requireGuruAdmin } from "@/lib/auth";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
@@ -68,6 +79,8 @@ export async function getPendaftaranList(options?: {
         { namaLengkap: { contains: options.search, mode: "insensitive" } },
         { namaOrangTua: { contains: options.search, mode: "insensitive" } },
         { emailOrangTua: { contains: options.search, mode: "insensitive" } },
+        // Pendaftaran jalur WhatsApp tidak punya email — cari lewat nomor HP.
+        { noHpOrangTua: { contains: options.search } },
       ];
     }
 
@@ -270,6 +283,146 @@ export async function getPendaftaranDetail(pendaftaranId: string): Promise<
       message: toUserFriendlyError(
         error,
         "Gagal memuat detail pendaftaran. Silakan coba lagi atau hubungi admin.",
+      ),
+    };
+  }
+}
+
+/**
+ * Kirim PENGINGAT WhatsApp ke wali untuk pendaftaran yang TERJEDA
+ * (belum selesai: bukti transfer / berkas belum lengkap).
+ *
+ * Pendaftaran yang berhenti di MENUNGGU_PEMBAYARAN sering tidak pernah
+ * dilanjutkan karena wali lupa atau tidak tahu apa yang kurang. Action ini
+ * mendaftar kekurangan berkas secara eksplisit, menyertakan rekening tujuan,
+ * dan menautkan halaman unggah — sehingga pendaftaran bisa lanjut tanpa
+ * harus ditelepon satu per satu.
+ *
+ * Tidak mengubah status apa pun: murni notifikasi.
+ */
+export async function kirimPengingatPendaftaranTertahan(
+  pendaftaranId: string,
+): Promise<
+  ActionResponse<{
+    terkirim: boolean;
+    belumLengkap: string[];
+    noHp: string | null;
+  }>
+> {
+  try {
+    await requireGuruAdmin();
+
+    const pendaftaran = await prisma.pendaftaran.findUnique({
+      where: { id: pendaftaranId, deleted_at: null },
+      include: {
+        jenjangTujuan: { select: { nama: true } },
+        buktiTransfer: { select: { id: true } },
+      },
+    });
+
+    if (!pendaftaran) {
+      return { success: false, message: "Data pendaftaran tidak ditemukan" };
+    }
+
+    if (
+      pendaftaran.status === StatusPendaftaran.DITERIMA ||
+      pendaftaran.status === StatusPendaftaran.DITOLAK
+    ) {
+      return {
+        success: false,
+        message: `Pendaftaran ${pendaftaran.nomorPendaftaran} sudah ${
+          pendaftaran.status === StatusPendaftaran.DITERIMA
+            ? "DITERIMA"
+            : "DITOLAK"
+        } — pengingat tidak diperlukan.`,
+      };
+    }
+
+    if (pendaftaran.status === StatusPendaftaran.SEDANG_DIPROSES) {
+      return {
+        success: false,
+        message:
+          "Pendaftaran sedang diproses admin lain. Tunggu hingga selesai sebelum mengirim pengingat.",
+      };
+    }
+
+    // Daftar kekurangan yang bisa diperiksa dari data yang ada. Tidak memakai
+    // status verifikasi bukti (panitia bisa menolak satu bukti lalu wali
+    // mengunggah ulang) — keberadaan berkas sudah cukup untuk "belum lengkap".
+    const belumLengkap: string[] = [];
+    if (pendaftaran.buktiTransfer.length === 0) {
+      belumLengkap.push("Bukti transfer pembayaran");
+    }
+    if (!pendaftaran.dokKartuKeluarga) belumLengkap.push("Kartu Keluarga (KK)");
+    if (!pendaftaran.dokAkteLahir) belumLengkap.push("Akte Kelahiran");
+    if (!pendaftaran.dokFoto) belumLengkap.push("Pas foto");
+
+    if (belumLengkap.length === 0) {
+      return {
+        success: false,
+        message: `Berkas pendaftaran ${pendaftaran.nomorPendaftaran} sudah lengkap — menunggu verifikasi panitia, bukan tertahan di sisi wali.`,
+        data: { terkirim: false, belumLengkap, noHp: null },
+      };
+    }
+
+    const noHpWali = normalisasiNoHp(pendaftaran.noHpOrangTua);
+    if (!noHpWali) {
+      return {
+        success: false,
+        message: `Pendaftaran ${pendaftaran.nomorPendaftaran} tidak memiliki nomor WhatsApp wali. Hubungi wali lewat email/telepon manual, atau minta mereka melengkapi nomor HP.`,
+        data: { terkirim: false, belumLengkap, noHp: null },
+      };
+    }
+
+    const totalBiaya =
+      Number(pendaftaran.biayaPendaftaran) +
+      Number(pendaftaran.biayaUangGedung) +
+      Number(pendaftaran.biayaSarpras);
+
+    const hasil = await sendPengingatPendaftaranWhatsapp({
+      noHpOrangTua: noHpWali,
+      namaOrangTua: pendaftaran.namaOrangTua,
+      namaSiswa: pendaftaran.namaLengkap,
+      nomorPendaftaran: pendaftaran.nomorPendaftaran,
+      jenjangNama: pendaftaran.jenjangTujuan?.nama ?? null,
+      belumLengkap,
+      totalBiaya,
+      bankNama: pendaftaran.bankNama || REKENING_PPDB_DEFAULT.bankNama,
+      bankNoRekening:
+        pendaftaran.bankNoRekening || REKENING_PPDB_DEFAULT.bankNoRekening,
+      bankAtasNama:
+        pendaftaran.bankAtasNama || REKENING_PPDB_DEFAULT.bankAtasNama,
+      kontakWa: pendaftaran.kontakWa || REKENING_PPDB_DEFAULT.kontakWa,
+      idempotencyKey: `pengingat-pendaftaran:${
+        pendaftaran.id
+      }:${new Date().toISOString().slice(0, 13)}`,
+    });
+
+    if (!hasil.success) {
+      return {
+        success: false,
+        message: `Pengingat GAGAL dikirim ke WhatsApp ${formatNoHpTampil(
+          noHpWali,
+        )}${hasil.error ? ` (${hasil.error})` : ""}.`,
+        data: { terkirim: false, belumLengkap, noHp: noHpWali },
+      };
+    }
+
+    revalidatePath("/dashboard/pendaftaran");
+    return {
+      success: true,
+      message: `Pengingat WhatsApp terkirim ke ${formatNoHpTampil(noHpWali)} — disebutkan ${
+        belumLengkap.length
+      } kekurangan berkas.`,
+      data: { terkirim: true, belumLengkap, noHp: noHpWali },
+    };
+  } catch (error: unknown) {
+    console.error("Error kirimPengingatPendaftaranTertahan:", error);
+    return {
+      success: false,
+      message: toUserFriendlyError(
+        error,
+        "Gagal mengirim pengingat pendaftaran. Silakan coba lagi.",
       ),
     };
   }
@@ -538,37 +691,68 @@ export async function verifikasiPendaftaran(
       // pada titik ini. Jika EMAIL yang melempar, admin tidak boleh melihat
       // aksi "gagal" padahal penolakan sudah tersimpan — dan mengulangi aksi
       // akan ditolak guard transisi status dengan pesan membingungkan.
-      let emailPenolakanTerkirim = false;
+      const noHpWali = normalisasiNoHp(pendaftaran.noHpOrangTua);
+      const emailWali = (pendaftaran.emailOrangTua ?? "").trim();
+      const kontakWaAdmin =
+        pendaftaran.kontakWa || REKENING_PPDB_DEFAULT.kontakWa;
+
+      let hasilNotifPenolakan: Awaited<ReturnType<typeof kirimNotifikasiWali>>;
       try {
-        const hasil = await sendPendaftaranDitolakEmail({
-          namaOrangTua: pendaftaran.namaOrangTua,
-          emailOrangTua: pendaftaran.emailOrangTua,
-          namaSiswa: pendaftaran.namaLengkap,
-          nomorPendaftaran: pendaftaran.nomorPendaftaran,
-          alasanPenolakan,
-          catatanAdmin: catatanAdmin || null,
-          kontakWa: pendaftaran.kontakWa || REKENING_PPDB_DEFAULT.kontakWa,
+        hasilNotifPenolakan = await kirimNotifikasiWali({
+          noHp: noHpWali,
+          email: emailWali,
+          kirimWhatsapp: noHpWali
+            ? () =>
+                sendPendaftaranDitolakWhatsapp({
+                  noHpOrangTua: noHpWali,
+                  namaOrangTua: pendaftaran.namaOrangTua,
+                  namaSiswa: pendaftaran.namaLengkap,
+                  nomorPendaftaran: pendaftaran.nomorPendaftaran,
+                  alasanPenolakan,
+                  catatanAdmin: catatanAdmin || null,
+                  kontakWa: kontakWaAdmin,
+                })
+            : undefined,
+          kirimEmail: emailWali
+            ? () =>
+                sendPendaftaranDitolakEmail({
+                  namaOrangTua: pendaftaran.namaOrangTua,
+                  emailOrangTua: emailWali,
+                  namaSiswa: pendaftaran.namaLengkap,
+                  nomorPendaftaran: pendaftaran.nomorPendaftaran,
+                  alasanPenolakan,
+                  catatanAdmin: catatanAdmin || null,
+                  kontakWa: kontakWaAdmin,
+                })
+            : undefined,
         });
-        emailPenolakanTerkirim = hasil.success;
-        if (!hasil.success) {
+        if (!hasilNotifPenolakan.terkirim) {
           console.error(
-            `[email] Email penolakan ${pendaftaran.nomorPendaftaran} gagal:`,
-            hasil.error,
+            `[notifikasi] Pemberitahuan penolakan ${pendaftaran.nomorPendaftaran} gagal:`,
+            hasilNotifPenolakan.error,
           );
         }
       } catch (error) {
+        hasilNotifPenolakan = {
+          terkirim: false,
+          kanal: null,
+          error: error instanceof Error ? error.message : String(error),
+        };
         console.error(
-          `[email] Error tak terduga saat mengirim email penolakan ${pendaftaran.nomorPendaftaran}:`,
+          `[notifikasi] Error tak terduga saat mengirim penolakan ${pendaftaran.nomorPendaftaran}:`,
           error,
         );
       }
 
+      const identitasPenolakan =
+        noHpWali || emailWali || "kontak wali yang terdaftar";
+
       revalidatePath("/dashboard/pendaftaran");
       return {
         success: true,
-        message: emailPenolakanTerkirim
-          ? `Pendaftaran ${pendaftaran.nomorPendaftaran} telah DITOLAK. Email pemberitahuan dikirim ke ${pendaftaran.emailOrangTua}.`
-          : `Pendaftaran ${pendaftaran.nomorPendaftaran} telah DITOLAK, tetapi email pemberitahuan GAGAL terkirim. Mohon informasikan penolakan secara manual ke ${pendaftaran.emailOrangTua}.`,
+        message: hasilNotifPenolakan.terkirim
+          ? `Pendaftaran ${pendaftaran.nomorPendaftaran} telah DITOLAK. Pemberitahuan dikirim via ${hasilNotifPenolakan.kanal === "whatsapp" ? "WhatsApp" : "email"} ke ${identitasPenolakan}.`
+          : `Pendaftaran ${pendaftaran.nomorPendaftaran} telah DITOLAK, tetapi pemberitahuan GAGAL terkirim${hasilNotifPenolakan.error ? ` (${hasilNotifPenolakan.error})` : ""}. Mohon informasikan penolakan secara manual ke ${identitasPenolakan}.`,
       };
     }
 
@@ -718,12 +902,19 @@ export async function verifikasiPendaftaran(
       }
 
       // Amankan credentials secara random. Password ortu hanya digenerate bila
-      // akun ortu benar-benar BARU akan dibuat. Jika email ortu sudah punya akun
-      // (reuse authId), password lama tetap dipakai — TIDAK ada password ortu baru.
+      // akun ortu benar-benar BARU akan dibuat. Jika kontak wali sudah punya akun
+      // (reuse authId — dicocokkan lewat email ATAU nomor HP), password lama
+      // tetap dipakai — TIDAK ada password ortu baru.
       let passwordOrangTua: string | undefined;
       const passwordSiswa = generateSecurePassword(14);
 
-      const emailOrtu = pendaftaran.emailOrangTua.toLowerCase().trim();
+      // Pendaftaran boleh TANPA email (jalur WhatsApp). Supabase Auth tetap
+      // butuh identitas berbentuk email, jadi akun memakai alamat internal dan
+      // wali login lewat nomor HP sebagai username.
+      const emailOrtu = (pendaftaran.emailOrangTua ?? "").toLowerCase().trim();
+      const noHpOrtu = normalisasiNoHp(pendaftaran.noHpOrangTua);
+      let emailAkunOrtu = emailOrtu || emailInternalWali(pendaftaran.nomorPendaftaran);
+      const identitasLoginWali = emailOrtu || formatNoHpTampil(noHpOrtu);
       const cleanNomor = pendaftaran.nomorPendaftaran
         .toLowerCase()
         .replace(/[^a-z0-9]/g, "");
@@ -745,46 +936,73 @@ export async function verifikasiPendaftaran(
       let skipPostCommitSiswaVerification = false;
       try {
         // Create Supabase Auth Orang Tua
-        passwordOrangTua = generateSecurePassword(14);
-        const { data: authOrtuData, error: authOrtuError } =
-          await supabaseAdmin.auth.admin.createUser({
-            email: emailOrtu,
-            password: passwordOrangTua,
-            email_confirm: true,
-            user_metadata: {
-              nama: pendaftaran.namaOrangTua,
-              role: Role.ORANG_TUA,
-            },
-          });
+        // Wali yang mendaftar TANPA email: cari akun ORANG_TUA yang sudah
+        // ada lewat nomor HP. Tanpa langkah ini, pendaftaran anak kedua selalu
+        // membuat akun/auth baru (nomor HP sama, akun ganda).
+        const ortuLamaLewatHp =
+          !emailOrtu && noHpOrtu
+            ? await prisma.orangTua.findFirst({
+                where: {
+                  noHp: noHpOrtu,
+                  deleted_at: null,
+                  user: { role: Role.ORANG_TUA, deleted_at: null },
+                },
+                // Deterministik bila (jarang) ada dua akun memakai nomor sama.
+                orderBy: { createdAt: "asc" },
+                select: { user: { select: { authId: true, email: true } } },
+              })
+            : null;
 
-        if (authOrtuError) {
-          if (authOrtuError.message.includes("already been registered")) {
-            // Akun ortu sudah tersedia (mis. approval sebelumnya
-            // gagal di tengah jalan): REUSE — jangan buat akun
-            // kedua. Paginate dengan perPage besar agar lookup
-            // tidak terbatas pada 50 user pertama (listUsers
-            // default 50).
-            const { data: existingUsers } =
-              await supabaseAdmin.auth.admin.listUsers({
-                perPage: 1000,
-              });
-            const matched = existingUsers.users.find(
-              (u) => u.email === emailOrtu,
-            );
-            if (!matched) throw new Error("Gagal memetakan akun auth orang tua");
-            authOrtuId = matched.id;
-            ortuAlreadyExisted = true;
-            // Akun reuse: password ortu "baru" yang digenerate tidak dipakai
-            // kemana-mana (createUser gagal, akun lama tidak diubah).
-            passwordOrangTua = undefined;
-          } else {
-            throw new Error(
-              `Gagal membuat akun auth orang tua: ${authOrtuError.message}`,
-            );
+        if (ortuLamaLewatHp) {
+          authOrtuId = ortuLamaLewatHp.user.authId;
+          ortuAlreadyExisted = true;
+          // Pakai identitas akun lama agar record DB tidak menunjuk email
+          // internal yang berbeda dari akun Auth yang di-reuse.
+          if (ortuLamaLewatHp.user.email) {
+            emailAkunOrtu = ortuLamaLewatHp.user.email;
           }
         } else {
-          authOrtuId = authOrtuData.user.id;
-          if (!ortuAlreadyExisted) newlyCreatedAuthIds.push(authOrtuId);
+          passwordOrangTua = generateSecurePassword(14);
+          const { data: authOrtuData, error: authOrtuError } =
+            await supabaseAdmin.auth.admin.createUser({
+              email: emailAkunOrtu,
+              password: passwordOrangTua,
+              email_confirm: true,
+              user_metadata: {
+                nama: pendaftaran.namaOrangTua,
+                role: Role.ORANG_TUA,
+              },
+            });
+
+          if (authOrtuError) {
+            if (authOrtuError.message.includes("already been registered")) {
+              // Akun ortu sudah tersedia (mis. approval sebelumnya
+              // gagal di tengah jalan): REUSE — jangan buat akun
+              // kedua. Paginate dengan perPage besar agar lookup
+              // tidak terbatas pada 50 user pertama (listUsers
+              // default 50).
+              const { data: existingUsers } =
+                await supabaseAdmin.auth.admin.listUsers({
+                  perPage: 1000,
+                });
+              const matched = existingUsers.users.find(
+                (u) => u.email === emailAkunOrtu,
+              );
+              if (!matched) throw new Error("Gagal memetakan akun auth orang tua");
+              authOrtuId = matched.id;
+              ortuAlreadyExisted = true;
+              // Akun reuse: password ortu "baru" yang digenerate tidak dipakai
+              // kemana-mana (createUser gagal, akun lama tidak diubah).
+              passwordOrangTua = undefined;
+            } else {
+              throw new Error(
+                `Gagal membuat akun auth orang tua: ${authOrtuError.message}`,
+              );
+            }
+          } else {
+            authOrtuId = authOrtuData.user.id;
+            if (!ortuAlreadyExisted) newlyCreatedAuthIds.push(authOrtuId);
+          }
         }
 
         // Create Supabase Auth Siswa (idempotent: reuse bila email
@@ -856,7 +1074,7 @@ export async function verifikasiPendaftaran(
 
             if (!userOrtu) {
               userOrtu = await tx.user.findFirst({
-                where: { email: emailOrtu, role: Role.ORANG_TUA },
+                where: { email: emailAkunOrtu, role: Role.ORANG_TUA },
               });
               if (userOrtu) {
                 await tx.user.update({
@@ -873,8 +1091,11 @@ export async function verifikasiPendaftaran(
             if (!userOrtu) {
               userOrtu = await tx.user.create({
                 data: {
-                  email: emailOrtu,
-                  username: await deriveUniqueUsername(tx, emailOrtu),
+                  email: emailAkunOrtu,
+                  // Tanpa email: login memakai nomor HP (username unik).
+                  username: emailOrtu
+                    ? await deriveUniqueUsername(tx, emailAkunOrtu)
+                    : await deriveUniqueUsernameFromPhone(tx, noHpOrtu),
                   nama: pendaftaran.namaOrangTua,
                   role: Role.ORANG_TUA,
                   authId: authOrtuId,
@@ -1251,73 +1472,77 @@ export async function verifikasiPendaftaran(
         }
       }
 
-      // Kirim email kredensial / pemberitahuan.
+      // Kirim kredensial / pemberitahuan. Urutan kanal: WHATSAPP dulu (utama),
+      // email hanya cadangan bila nomor HP kosong atau WA gagal.
       // - Akun ortu BARU (authId benar-benar baru): kirim kredensial lengkap
-      //   (ortu + siswa) via buildKredensialEmail.
-      // - Akun ortu SUDAH ADA (reuse authId): kirim kredensial SISWA via
-      //   buildKredensialEmailAnakKedua — tanpa password ortu baru (tidak ada
-      //   password ortu baru yang digenerate). Alur ini TIDAK diubah.
+      //   (ortu + siswa).
+      // - Akun ortu SUDAH ADA (reuse authId): kirim kredensial SISWA saja —
+      //   tidak ada password ortu baru yang digenerate.
       // Jika peran ORANG_TUA benar-benar BARU ditambahkan ke akun yang sudah ada
-      // (sebelumnya email ini hanya punya role lain, dan record ORANG_TUA baru
-      // diciptakan), kirim juga pemberitahuan role baru — TANPA password.
+      // (sebelumnya hanya punya role lain), kirim juga pemberitahuan role baru
+      // lewat email bila alamatnya ada — TANPA password.
       //
-      // F1 — status parsial yang jujur: email dikirim SETELAH transaksi commit,
-      // jadi kegagalan email BUKAN kegagalan approval. Status DB sudah final
-      // (DITERIMA, akun dibuat); mengulang aksi tidak mungkin (guard transisi
-      // status) dan tidak boleh — cukup laporkan bahwa email gagal supaya
-      // panitia menyampaikan kredensial secara manual.
-      let emailKredensialTerkirim = true;
-      let emailKredensialError: string | null = null;
-      try {
-        const hasilEmail = await sendEmail({
-          to: emailOrtu,
-          jenisEmail: "kredensial_akun",
-          // Sekali approval → sekali email kredensial (retry tidak menggandakan).
-          idempotencyKey: `kredensial:${pendaftaran.nomorPendaftaran}`,
-          subject: ortuAlreadyExisted
-            ? `Santri Baru Diterima — ${pendaftaran.nomorPendaftaran}`
-            : `Pendaftaran Disetujui — ${pendaftaran.nomorPendaftaran}`,
-          html: ortuAlreadyExisted
-            ? buildKredensialEmailAnakKedua({
+      // F1 — status parsial yang jujur: notifikasi dikirim SETELAH transaksi
+      // commit, jadi kegagalannya BUKAN kegagalan approval. Status DB sudah
+      // final (DITERIMA, akun dibuat); mengulang aksi tidak mungkin (guard
+      // transisi status) dan tidak boleh — cukup laporkan agar panitia
+      // menyampaikan kredensial secara manual.
+      const hasilNotifKredensial = await kirimNotifikasiWali({
+        noHp: noHpOrtu,
+        email: emailOrtu,
+        kirimWhatsapp: noHpOrtu
+          ? () =>
+              sendKredensialWhatsapp({
+                noHpOrangTua: noHpOrtu,
                 namaOrangTua: pendaftaran.namaOrangTua,
-                emailOrangTua: emailOrtu,
                 namaSiswa: pendaftaran.namaLengkap,
-                emailSiswa,
-                passwordSiswa,
                 nomorPendaftaran: pendaftaran.nomorPendaftaran,
-              })
-            : buildKredensialEmail({
-                namaOrangTua: pendaftaran.namaOrangTua,
-                emailOrangTua: emailOrtu,
+                identitasLoginWali,
                 passwordOrangTua,
-                namaSiswa: pendaftaran.namaLengkap,
                 emailSiswa,
                 passwordSiswa,
-                nomorPendaftaran: pendaftaran.nomorPendaftaran,
-              }),
-        });
-        emailKredensialTerkirim = hasilEmail.success;
-        if (!hasilEmail.success) {
-          emailKredensialError =
-            typeof hasilEmail.error === "string" && hasilEmail.error.length > 0
-              ? hasilEmail.error
-              : "tidak diketahui";
-          console.error(
-            `[email] Email kredensial ${pendaftaran.nomorPendaftaran} gagal:`,
-            hasilEmail.error,
-          );
-        }
-      } catch (error) {
-        emailKredensialTerkirim = false;
-        emailKredensialError =
-          error instanceof Error ? error.message : String(error);
+              })
+          : undefined,
+        kirimEmail: emailOrtu
+          ? () =>
+              sendEmail({
+                to: emailOrtu,
+                jenisEmail: "kredensial_akun",
+                // Sekali approval → sekali email kredensial (retry tidak menggandakan).
+                idempotencyKey: `kredensial:${pendaftaran.nomorPendaftaran}`,
+                subject: ortuAlreadyExisted
+                  ? `Santri Baru Diterima — ${pendaftaran.nomorPendaftaran}`
+                  : `Pendaftaran Disetujui — ${pendaftaran.nomorPendaftaran}`,
+                html: ortuAlreadyExisted
+                  ? buildKredensialEmailAnakKedua({
+                      namaOrangTua: pendaftaran.namaOrangTua,
+                      emailOrangTua: emailOrtu,
+                      namaSiswa: pendaftaran.namaLengkap,
+                      emailSiswa,
+                      passwordSiswa,
+                      nomorPendaftaran: pendaftaran.nomorPendaftaran,
+                    })
+                  : buildKredensialEmail({
+                      namaOrangTua: pendaftaran.namaOrangTua,
+                      emailOrangTua: emailOrtu,
+                      passwordOrangTua,
+                      namaSiswa: pendaftaran.namaLengkap,
+                      emailSiswa,
+                      passwordSiswa,
+                      nomorPendaftaran: pendaftaran.nomorPendaftaran,
+                    }),
+              })
+          : undefined,
+      });
+
+      if (!hasilNotifKredensial.terkirim) {
         console.error(
-          `[email] Error tak terduga saat mengirim email kredensial ${pendaftaran.nomorPendaftaran}:`,
-          error,
+          `[notifikasi] Kredensial ${pendaftaran.nomorPendaftaran} gagal dikirim:`,
+          hasilNotifKredensial.error,
         );
       }
 
-      if (ortuAlreadyExisted && ortuRecordBaruDibuat) {
+      if (ortuAlreadyExisted && ortuRecordBaruDibuat && emailOrtu) {
         await sendEmail({
           to: emailOrtu,
           jenisEmail: "role_baru",
@@ -1339,9 +1564,9 @@ export async function verifikasiPendaftaran(
       // (tidak bisa dibatalkan), tapi admin harus tahu apa yang belum beres:
       // email kredensial gagal, dan/atau sebagian dokumen gagal disalin.
       const catatanParsial: string[] = [];
-      if (!emailKredensialTerkirim) {
+      if (!hasilNotifKredensial.terkirim) {
         catatanParsial.push(
-          `Kredensial belum sampai ke ${emailOrtu}${emailKredensialError ? ` (${emailKredensialError})` : ""}. Sampaikan kredensial login secara manual — jangan mengulang aksi "Terima" karena status sudah final.`,
+          `Kredensial belum sampai ke ${identitasLoginWali || "wali"}${hasilNotifKredensial.error ? ` (${hasilNotifKredensial.error})` : ""}. Sampaikan kredensial login secara manual — jangan mengulang aksi "Terima" karena status sudah final.`,
         );
       }
       if (dokumenGagalDisalin > 0) {
@@ -1353,10 +1578,10 @@ export async function verifikasiPendaftaran(
       return {
         success: true,
         message:
-          (emailKredensialTerkirim
-            ? `Pendaftaran berhasil diterima. Akun login telah dikirim langsung ke alamat email wali.`
-            : `Pendaftaran berhasil diterima, tetapi email belum berhasil dikirim. Periksa konfigurasi email atau gunakan pengiriman ulang.`) +
-          ` Status DITERIMA — nomor ${pendaftaran.nomorPendaftaran}, email ${emailOrtu}.` +
+          (hasilNotifKredensial.terkirim
+            ? `Pendaftaran berhasil diterima. Akun login telah dikirim langsung via ${hasilNotifKredensial.kanal === "whatsapp" ? "WhatsApp" : "email"} ke ${identitasLoginWali}.`
+            : `Pendaftaran berhasil diterima, tetapi kredensial belum berhasil dikirim. Periksa konfigurasi WhatsApp (FONNTE_TOKEN)/email, lalu sampaikan kredensial secara manual.`) +
+          ` Status DITERIMA — nomor ${pendaftaran.nomorPendaftaran}, kontak ${identitasLoginWali}.` +
           (catatanParsial.length > 0
             ? ` CATATAN: ${catatanParsial.join(" ")} Sekaligus periksa panel berkas di dashboard wali.`
             : ""),
