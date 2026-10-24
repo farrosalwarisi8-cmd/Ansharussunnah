@@ -88,8 +88,10 @@ export default function LupaPasswordPage() {
               Lupa Password?
             </CardTitle>
             <CardDescription className="mt-1 text-sm text-slate-400">
-              Masukkan email, nomor HP/WhatsApp, atau username terdaftar. Kode verifikasi
-              dikirim lewat WhatsApp (diutamakan) atau email.
+              Masukkan email, nomor HP/WhatsApp, atau username terdaftar. Kode
+              verifikasi dikirim ke <strong className="text-slate-300">email
+              terdaftar</strong> Anda — tidak dikirim lewat WhatsApp demi privasi.
+              Akun tanpa email aktif? Hubungi admin sekolah untuk reset password.
             </CardDescription>
           </CardHeader>
 

@@ -1,13 +1,16 @@
 // src/actions/password-reset.ts
 //
-// Reset password mandiri untuk SEMUA akun, termasuk wali yang mendaftar tanpa
-// email.
+// Reset password mandiri untuk SEMUA akun.
 //
-// Identitas yang diterima: email, username, atau No. HP/WhatsApp. Wali tanpa
-// email memakai nomor HP sebagai username dan email internal
-// (`*@sekolah.internal`, lihat src/lib/kontak.ts) yang tidak pernah bisa
-// dikirimi pesan — karena itu OTP dikirim lewat WhatsApp lebih dulu, dan email
-// hanya dipakai sebagai cadangan (lihat src/lib/notifikasi-wali.ts).
+// Identitas yang diterima: email, username, atau No. HP/WhatsApp. Kode OTP
+// HANYA dikirim lewat EMAIL (kebijakan privasi: kode rahasia tidak disebar
+// lewat WhatsApp, yang bisa terbaca di layar kunci atau perangkat keluarga).
+// Konsekuensinya: akun tanpa email sungguhan — wali yang mendaftar tanpa email
+// memakai alamat internal `*@sekolah.internal` (lihat src/lib/kontak.ts) —
+// TIDAK BISA reset mandiri: tidak ada kanal yang bisa dikirimi, token
+// dibatalkan, dan reset dilakukan lewat admin.
+// Notifikasi "password diubah" (TANPA kode) setelah reset tetap dikirim ke
+// WhatsApp bila tersedia — pesan itu peringatan keamanan, bukan kanal OTP.
 
 "use server"
 
@@ -19,7 +22,7 @@ import {
   buildOtpEmail,
   buildPasswordDiubahEmail,
 } from "@/lib/email"
-import { sendOtpWhatsapp, sendPasswordDiubahWhatsapp } from "@/lib/whatsapp"
+import { sendPasswordDiubahWhatsapp } from "@/lib/whatsapp"
 import { kirimNotifikasiWali } from "@/lib/notifikasi-wali"
 import {
   emailValid,
@@ -59,7 +62,7 @@ const PESAN_IDENTITAS_TIDAK_VALID =
   "Masukkan email, nomor HP/WhatsApp, atau username yang valid"
 
 const PESAN_GENERIK =
-  "Jika email, nomor HP/WhatsApp, atau username terdaftar, kode verifikasi akan dikirim dalam beberapa saat."
+  "Jika akun terdaftar memiliki email aktif, kode verifikasi akan dikirim ke email tersebut dalam beberapa saat."
 
 interface PemilikAkun {
   id: string
@@ -225,30 +228,19 @@ export async function requestPasswordReset(
       },
     })
 
-    // Kanal: dikirim ke WHATSAPP dan EMAIL SEKALIGUS (paralel) bila keduanya
-    // tersedia. Alamat internal `*@sekolah.internal` TIDAK PERNAH dikirimi email
-    // karena tidak ada mailbox-nya — percobaan kirim ke sana hanya membuang kuota
-    // provider. Untuk akun tanpa email sungguhan (hanya HP terdaftar), OTP tetap
-    // terkirim lewat WhatsApp.
+    // Kanal OTP: HANYA EMAIL (kebijakan privasi — lihat komentar atas file).
+    // WhatsApp tidak dipakai untuk mengirim kode sama sekali. Alamat internal
+    // `*@sekolah.internal` TIDAK PERNAH dikirimi email karena tidak ada
+    // mailbox-nya — percobaan kirim ke sana hanya membuang kuota provider.
+    // Akun tanpa email sungguhan karena itu TIDAK memiliki kanal OTP: token
+    // dibatalkan di bawah dan reset mandiri tidak bisa dilakukan (admin yang
+    // mereset).
     const emailTujuan = isEmailInternal(user.email)
       ? null
       : normalisasiEmail(user.email)
-    const noHpTujuan = user.noHp
 
     const hasilKirim = await kirimNotifikasiWali({
-      noHp: noHpTujuan,
       email: emailTujuan,
-      kirimWhatsapp: noHpTujuan
-        ? () =>
-            sendOtpWhatsapp({
-              noHp: noHpTujuan,
-              nama: user.nama,
-              kodeOtp: plainOtp,
-              expiryMinutes: OTP_EXPIRY_MINUTES,
-              // Satu token OTP hanya menghasilkan satu pesan WA.
-              idempotencyKey: `reset-otp-wa:${tokenBaru.id}`,
-            })
-        : undefined,
       kirimEmail: emailTujuan
         ? () =>
             sendEmail({

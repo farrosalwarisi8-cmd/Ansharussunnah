@@ -458,35 +458,6 @@ export function buildPembayaranSppWhatsapp(params: {
 }
 
 // ============================================================
-// Template: kode OTP (lupa password)
-// ============================================================
-//
-// Dipakai untuk akun wali yang mendaftar TANPA email: alamat email akunnya
-// bersifat internal (`*@sekolah.internal`) dan tidak pernah bisa dikirimi
-// pesan, jadi satu-satunya kanal reset password yang bisa dipakai adalah
-// WhatsApp ke nomor HP/WA terdaftar.
-
-export function buildOtpWhatsapp(params: {
-  nama: string
-  kodeOtp: string
-  expiryMinutes: number
-}): string {
-  return [
-    "Assalamu'alaikum, Bapak/Ibu *" + params.nama + "*.",
-
-    "Kami menerima permintaan untuk mereset password akun LMS Anshorussunnah.",
-    "Kode verifikasi Anda:",
-    `*${params.kodeOtp}*`,
-
-    `Kode berlaku *${params.expiryMinutes} menit* dan hanya bisa dipakai satu kali.`,
-    "⚠️ Jangan bagikan kode ini kepada siapa pun, termasuk yang mengaku admin sekolah.",
-
-    "Jika Anda TIDAK meminta reset password, abaikan pesan ini — password Anda tidak berubah.",
-    "— Panitia Anshorussunnah",
-  ].join("\n")
-}
-
-// ============================================================
 // Template: password berhasil diubah (notifikasi keamanan)
 // ============================================================
 //
@@ -675,22 +646,6 @@ export async function sendPembayaranSppWhatsapp(params: {
     target: noHp,
     idempotencyKey,
     message: buildPembayaranSppWhatsapp(rest),
-  })
-}
-
-export async function sendOtpWhatsapp(params: {
-  noHp: string
-  nama: string
-  kodeOtp: string
-  expiryMinutes: number
-  /** Kunci idempotency — satu token OTP hanya menghasilkan satu pesan. */
-  idempotencyKey: string
-}) {
-  const { noHp, idempotencyKey, ...rest } = params
-  return sendWhatsapp({
-    target: noHp,
-    idempotencyKey,
-    message: buildOtpWhatsapp(rest),
   })
 }
 

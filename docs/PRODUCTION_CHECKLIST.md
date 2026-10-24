@@ -102,10 +102,15 @@ Gunakan sebagai panduan sebelum dan sesuai go-live.
 - [ ] Rate limiting aktif (Upstash Redis terkonfigurasi)
 - [ ] Login audit trail aktif (tabel `login_audits` terbuat)
 - [ ] Reset password bisa dipakai dengan **email, username, atau No. HP/WhatsApp**
-- [ ] `FONNTE_TOKEN` aktif & device tersambung — OTP lupa password untuk wali
-      tanpa email dikirim lewat WhatsApp (email hanya cadangan)
-- [ ] Uji manual: akun wali tanpa email (`ortu.*@sekolah.internal`) menerima OTP
-      WhatsApp dan berhasil mengganti password
+- [ ] OTP lupa password dikirim **HANYA lewat email** (kebijakan privasi — kode
+      tidak disebar lewat WhatsApp). `RESEND_API_KEY` aktif & domain pengirim
+      (sender domain) terverifikasi supaya OTP tidak masuk spam
+- [ ] Uji manual: akun dengan email sungguhan menerima OTP di inbox dan
+      berhasil mengganti password
+- [ ] Kebijakan diketahui tim: akun wali tanpa email (`ortu.*@sekolah.internal`)
+      **TIDAK BISA reset mandiri** — tidak ada kanal OTP, reset dilakukan admin
+- [ ] `FONNTE_TOKEN` aktif & device tersambung — notifikasi "password diubah"
+      (TANPA kode, peringatan keamanan setelah reset) tetap dikirim via WhatsApp
 
 ### Storage & RLS
 

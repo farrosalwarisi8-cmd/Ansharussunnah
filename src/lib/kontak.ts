@@ -93,6 +93,10 @@ export function emailInternalWali(nomorPendaftaran: string): string {
  * Akun wali tanpa email memakai alamat `*@sekolah.internal` sebagai identitas
  * Supabase Auth. Alamat itu TIDAK PERNAH boleh dikirimi email (tidak ada
  * mailbox-nya) — notifikasi untuk akun seperti ini harus lewat WhatsApp.
+ *
+ * Catatan lupa password: OTP reset HANYA dikirim lewat email (kebijakan
+ * privasi), jadi akun dengan alamat internal ini tidak punya kanal OTP dan
+ * tidak bisa reset mandiri — dilakukan lewat admin.
  */
 export function isEmailInternal(input: string | null | undefined): boolean {
   const email = normalisasiEmail(input)

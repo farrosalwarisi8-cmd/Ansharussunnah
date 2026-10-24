@@ -91,7 +91,7 @@ function VerifikasiOtpContent() {
             </div>
             <CardTitle>Verifikasi Kode OTP</CardTitle>
             <CardDescription>
-              Masukkan 6 digit kode yang dikirim ke{" "}
+              Masukkan 6 digit kode yang dikirim ke email terdaftar untuk akun{" "}
               <strong>{identifier}</strong>
             </CardDescription>
           </CardHeader>

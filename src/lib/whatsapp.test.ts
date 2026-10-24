@@ -5,7 +5,6 @@ import {
   buildKredensialGuruWhatsapp,
   buildKredensialManualWhatsapp,
   buildKredensialWhatsapp,
-  buildOtpWhatsapp,
   buildPasswordDiubahWhatsapp,
   buildPembayaranSppWhatsapp,
   buildPendaftaranBerhasilWhatsapp,
@@ -13,7 +12,6 @@ import {
   buildPengingatPendaftaranWhatsapp,
   buildTagihanSppWhatsapp,
   resetRiwayatIdempotencyWhatsapp,
-  sendOtpWhatsapp,
   sendWhatsapp,
 } from "@/lib/whatsapp"
 
@@ -158,44 +156,6 @@ describe("sendWhatsapp — Fonnte provider", () => {
   })
 })
 
-describe("sendOtpWhatsapp", () => {
-  beforeEach(() => {
-    resetRiwayatIdempotencyWhatsapp()
-    vi.restoreAllMocks()
-  })
-
-  it("mengirim OTP ke nomor kanonik dengan idempotencyKey", async () => {
-    process.env.FONNTE_TOKEN = "token-rahasia-123"
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(responsFonnte({ status: true }))
-    vi.stubGlobal("fetch", fetchMock)
-
-    const hasil = await sendOtpWhatsapp({
-      noHp: "081298765432",
-      nama: "Siti",
-      kodeOtp: "654321",
-      expiryMinutes: 10,
-      idempotencyKey: "reset-otp-wa:token-9",
-    })
-
-    expect(hasil.success).toBe(true)
-    const body = fetchMock.mock.calls[0][1].body as FormData
-    expect(body.get("target")).toBe("6281298765432")
-    expect(body.get("message")).toContain("654321")
-
-    // Kirim ulang dengan kunci yang sama tidak menghasilkan pesan kedua.
-    expect((await sendOtpWhatsapp({
-      noHp: "081298765432",
-      nama: "Siti",
-      kodeOtp: "654321",
-      expiryMinutes: 10,
-      idempotencyKey: "reset-otp-wa:token-9",
-    })).success).toBe(true)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-})
-
 describe("template pesan WhatsApp", () => {
   it("konfirmasi pendaftaran memuat nomor, total biaya, rekening, dan tautan", () => {
     const pesan = buildPendaftaranBerhasilWhatsapp({
@@ -236,19 +196,6 @@ describe("template pesan WhatsApp", () => {
     expect(pesan).toContain("belum dapat diterima")
     expect(pesan).toContain("Bukti transfer tidak terbaca")
     expect(pesan).toContain("Mohon unggah ulang")
-  })
-
-  it("OTP lupa password memuat kode dan masa berlaku", () => {
-    const pesan = buildOtpWhatsapp({
-      nama: "Budi",
-      kodeOtp: "123456",
-      expiryMinutes: 10,
-    })
-
-    expect(pesan).toContain("Budi")
-    expect(pesan).toContain("123456")
-    expect(pesan).toContain("10 menit")
-    expect(pesan).toContain("Jangan bagikan")
   })
 
   it("notifikasi password berubah memuat waktu, akun, dan peringatan keamanan", () => {
