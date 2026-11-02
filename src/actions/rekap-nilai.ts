@@ -29,23 +29,68 @@ export async function getRekapNilaiMapelKelas(
         ? { mataPelajaranId: { in: aksesMapel } }
         : {}
 
-    const [kelas, periode, siswaList, semuaTugas, semuaUjian, semuaPengumpulan, semuaPengerjaan] =
-      await Promise.all([
-        prisma.kelas.findUnique({
-          where: { id: kelasId },
-          include: {
-            jenjang: { select: { nama: true } },
+    const [kelas, periode] = await Promise.all([
+      prisma.kelas.findUnique({
+        where: { id: kelasId },
+        include: {
+          jenjang: { select: { nama: true } },
+        },
+      }),
+      prisma.periodeAjaran.findUnique({
+        where: { id: periodeAjaranId },
+        select: { id: true, nama: true, tahunAjaran: true, semester: true, aktif: true },
+      }),
+    ])
+
+    if (!kelas) {
+      return { success: false, message: "Kelas tidak ditemukan" }
+    }
+    if (!periode) {
+      return { success: false, message: "Periode ajaran tidak ditemukan" }
+    }
+
+    // Roster historis: untuk periode non-aktif, ambil dari RiwayatKelasSiswa
+    // agar siswa yang sudah naik kelas tetap tampil di rekap periode lamanya.
+    // Untuk periode aktif, pakai Siswa.kelasId terkini seperti biasa.
+    // Ini read-only: tidak mengubah data, hanya memilih sumber roster.
+    let siswaList: Array<{ id: string; user: { nama: string }; nisn: string | null }>
+    let dariRiwayat = false
+    if (!periode.aktif) {
+      const riwayat = await prisma.riwayatKelasSiswa.findMany({
+        where: { kelasId, periodeAjaranId },
+        include: {
+          siswa: {
+            include: { user: { select: { nama: true } } },
           },
-        }),
-        prisma.periodeAjaran.findUnique({
-          where: { id: periodeAjaranId },
-          select: { id: true, nama: true, tahunAjaran: true, semester: true },
-        }),
-        prisma.siswa.findMany({
+        },
+        orderBy: { siswa: { user: { nama: "asc" } } },
+      })
+      if (riwayat.length > 0) {
+        dariRiwayat = true
+        siswaList = riwayat.map((r) => ({
+          id: r.siswa.id,
+          user: { nama: r.siswa.user.nama },
+          nisn: r.siswa.nisn,
+        }))
+      } else {
+        // Periode lama tanpa riwayat (data lama sebelum SOP riwayat):
+        // fallback ke roster terkini agar tidak kosong total.
+        siswaList = await prisma.siswa.findMany({
           where: { kelasId, deleted_at: null },
           include: { user: { select: { nama: true } } },
           orderBy: { user: { nama: "asc" } },
-        }),
+        })
+      }
+    } else {
+      siswaList = await prisma.siswa.findMany({
+        where: { kelasId, deleted_at: null },
+        include: { user: { select: { nama: true } } },
+        orderBy: { user: { nama: "asc" } },
+      })
+    }
+
+    const [semuaTugas, semuaUjian, semuaPengumpulan, semuaPengerjaan] =
+      await Promise.all([
         prisma.tugas.findMany({
           where: { kelasId, periodeAjaranId, ...filterMapel },
           include: { mataPelajaran: { select: { nama: true } } },
@@ -71,13 +116,6 @@ export async function getRekapNilaiMapelKelas(
           select: { siswaId: true, ujianId: true, nilaiTotal: true },
         }),
       ])
-
-    if (!kelas) {
-      return { success: false, message: "Kelas tidak ditemukan" }
-    }
-    if (!periode) {
-      return { success: false, message: "Periode ajaran tidak ditemukan" }
-    }
 
     // Kolom kegiatan: urutkan label untuk kolom rapi.
     const kegiatan = [
@@ -148,7 +186,9 @@ export async function getRekapNilaiMapelKelas(
           nama: periode.nama,
           tahunAjaran: periode.tahunAjaran,
           semester: periode.semester,
+          aktif: periode.aktif,
         },
+        dariRiwayat,
         kegiatan,
         siswa,
       },

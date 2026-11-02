@@ -141,6 +141,9 @@ const HOME: NavItem = {
 export function getNavItems(role: Role, isAdmin: boolean): NavItem[] {
   switch (role) {
     case Role.GURU: {
+      // Guru non admin hanya mendapat menu akademik yang diajarnya.
+      // Menu manajemen (Kelas, Siswa, Guru, Mapel, Periode, Kenaikan,
+      // Verifikasi, Biaya, Akun Keuangan) bukan hak guru biasa.
       const guruItems: NavItem[] = [
         HOME,
         { title: "Absensi", href: "/dashboard/absensi", icon: CalendarCheck2, isPrimaryMobile: true },
@@ -167,6 +170,7 @@ export function getNavItems(role: Role, isAdmin: boolean): NavItem[] {
     }
 
     case Role.SISWA:
+      // Santri tidak mendapat Tagihan SPP: halaman dan action menolak SISWA.
       return [
         HOME,
         { title: "Absensi Saya", href: "/dashboard/absensi", icon: CalendarCheck2, isPrimaryMobile: true, mobileTitle: "Absensi" },
@@ -199,8 +203,7 @@ export function getNavItems(role: Role, isAdmin: boolean): NavItem[] {
       ]
 
     case Role.SUPER_ADMIN:
-    case Role.ADMIN_AKADEMIK:
-    default:
+      // Super admin tetap penuh sebagai pengecualian darurat.
       return [
         HOME,
         { title: "Absensi", href: "/dashboard/absensi", icon: CalendarCheck2, isPrimaryMobile: true },
@@ -210,6 +213,7 @@ export function getNavItems(role: Role, isAdmin: boolean): NavItem[] {
         { title: "Rekap Nilai", href: "/dashboard/rekap-nilai", icon: BarChart3 },
         { title: "Rapor", href: "/dashboard/rapor", icon: GraduationCap },
         { title: "Keuangan", href: "/dashboard/keuangan", icon: DollarSign },
+        { title: "Tagihan Siswa", href: "/dashboard/tagihan", icon: CreditCard },
         { title: "Kelola Siswa", href: "/dashboard/siswa", icon: GraduationCap },
         { title: "Kelola Guru", href: "/dashboard/guru", icon: Users2 },
         { title: "Kelola Kelas", href: "/dashboard/kelas", icon: Layers },
@@ -219,6 +223,29 @@ export function getNavItems(role: Role, isAdmin: boolean): NavItem[] {
         { title: "Verifikasi Pendaftar", href: "/dashboard/verifikasi-pendaftaran", icon: UserCheck },
         { title: "Biaya PPDB", href: "/dashboard/biaya-ppdb", icon: Wallet },
         { title: "Kelola Akun Keuangan", href: "/dashboard/kelola-akun-keuangan", icon: Wallet },
+        { title: "Daftar Siswa", href: "/dashboard/daftar-siswa", icon: Users2 },
+        { title: "Email Outbox", href: "/dashboard/email-outbox", icon: Mail, adminOnly: true },
+      ]
+
+    case Role.ADMIN_AKADEMIK:
+    default:
+      // Admin akademik tidak mendapat Keuangan dan Tagihan agar fokus akademik.
+      return [
+        HOME,
+        { title: "Absensi", href: "/dashboard/absensi", icon: CalendarCheck2, isPrimaryMobile: true },
+        { title: "Ujian", href: "/dashboard/ujian", icon: Award, isPrimaryMobile: true },
+        { title: "Tugas", href: "/dashboard/tugas", icon: FileCheck2, isPrimaryMobile: true },
+        { title: "Materi", href: "/dashboard/materi", icon: BookOpen },
+        { title: "Rekap Nilai", href: "/dashboard/rekap-nilai", icon: BarChart3 },
+        { title: "Rapor", href: "/dashboard/rapor", icon: GraduationCap },
+        { title: "Kelola Siswa", href: "/dashboard/siswa", icon: GraduationCap },
+        { title: "Kelola Guru", href: "/dashboard/guru", icon: Users2 },
+        { title: "Kelola Kelas", href: "/dashboard/kelas", icon: Layers },
+        { title: "Mata Pelajaran", href: "/dashboard/mapel", icon: BookMarked },
+        { title: "Periode Ajaran", href: "/dashboard/periode-ajaran", icon: CalendarDays },
+        { title: "Kenaikan Kelas", href: "/dashboard/kenaikan-kelas", icon: ArrowUpRight },
+        { title: "Verifikasi Pendaftar", href: "/dashboard/verifikasi-pendaftaran", icon: UserCheck },
+        { title: "Biaya PPDB", href: "/dashboard/biaya-ppdb", icon: Wallet },
         { title: "Email Outbox", href: "/dashboard/email-outbox", icon: Mail, adminOnly: true },
       ]
   }

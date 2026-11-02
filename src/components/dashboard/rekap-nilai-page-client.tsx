@@ -55,6 +55,8 @@ export default function RekapNilaiPageClient() {
     jenjang: string
     jumlahSiswa: number
     periode: string
+    aktif?: boolean
+    dariRiwayat?: boolean
   } | null>(null)
   const [error, setError] = React.useState<string | null>(null)
 
@@ -105,7 +107,8 @@ export default function RekapNilaiPageClient() {
             kelas: string
             jenjang: string
             jumlahSiswa: number
-            periode: { nama: string }
+            periode: { nama: string; aktif?: boolean }
+            dariRiwayat?: boolean
             kegiatan: Kegiatan[]
             siswa: SiswaRekap[]
           }
@@ -116,6 +119,8 @@ export default function RekapNilaiPageClient() {
             jenjang: data.jenjang,
             jumlahSiswa: data.jumlahSiswa,
             periode: data.periode.nama,
+            aktif: data.periode.aktif,
+            dariRiwayat: data.dariRiwayat,
           })
         } else {
           setError(result.message || "Gagal memuat rekap nilai")
@@ -216,6 +221,8 @@ export default function RekapNilaiPageClient() {
                 </div>
                 <div className="text-xs text-slate-500">
                   {info.periode} • {info.jumlahSiswa} siswa • {kegiatan.length} kegiatan
+                  {info.aktif === false ? " • Riwayat semester lalu" : ""}
+                  {info.dariRiwayat ? " • Roster dari riwayat kelas" : ""}
                 </div>
               </div>
               <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
@@ -225,8 +232,12 @@ export default function RekapNilaiPageClient() {
 
             {kegiatan.length === 0 ? (
               <EmptyState
-                title="Belum Ada Nilai"
-                description="Belum ada tugas/ujian yang dinilai untuk kelas & periode ini."
+                title={info.aktif === false ? "Belum Ada Nilai di Semester Ini" : "Belum Ada Nilai"}
+                description={
+                  info.aktif === false
+                    ? "Periode lama ini tidak memiliki nilai yang dinilai, atau siswa sudah pindah kelas. Nilai semester berjalan ada di periode aktif."
+                    : "Belum ada tugas/ujian yang dinilai untuk kelas & periode ini."
+                }
               />
             ) : (
               <div className="overflow-x-auto -mx-2 px-2">

@@ -6,7 +6,7 @@ import {
   getCatatanRaporDetail,
   getRekapRaporKelas,
 } from "@/actions/rapor"
-import { getPeriodeAjaranAktif } from "@/actions/periode-ajaran"
+import { getPeriodeAjaranAktif, getDaftarPeriodeAjaran } from "@/actions/periode-ajaran"
 import { getDaftarKelasYangDiajarGuru } from "@/actions/guru-kelas"
 import { getSiswaByKelas } from "@/actions/absensi"
 import { labelJenisRapor } from "@/lib/bulan"
@@ -17,8 +17,10 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
-import { Loader2, BarChart2, Save } from "lucide-react"
+import { Loader2, BarChart2, Save, Printer } from "lucide-react"
 import { PageSkeleton } from "@/components/ui/page-skeleton"
+import { RaporCetakIndividu, type RaporCetakData } from "@/components/dashboard/rapor-cetak-individu"
+import { angkaKeTerbilang } from "@/lib/terbilang"
 
 type KelasItem = {
   kelasId: string
@@ -48,15 +50,19 @@ type CatatanDetail = {
 
 type RekapData = {
   totalSiswa: number
-  periode?: { id: string; nama: string; tahunAjaran?: string; tanggalRapor?: string | null }
+  periode?: { id: string; nama: string; tahunAjaran?: string; tanggalRapor?: string | null; semester?: string | null }
   rekap: Array<{
     siswaId: string
     nama: string
     nisn: string
     rataRataKeseluruhan: number
+    rataRataKeseluruhanAdj?: number | null
     jumlahMapel: number
     kehadiran: string
     totalAlpha: number
+    totalHadir?: number | null
+    totalSakit?: number | null
+    totalIzin?: number | null
     ranking: number | null
     peringkatOtomatis: number | null
     hasCatatan: boolean
@@ -67,8 +73,51 @@ type RekapData = {
       rataRataTugas: number
       rataRataUjian: number
       nilaiGabungan: number
+      nilaiAkhirMapel?: number | null
+      nilaiAkhirMapelAdj?: number | null
     }>
   }>
+}
+
+function cleanupPrintMode() {
+  document.body.classList.remove("print-mode")
+}
+
+function cetakRapor() {
+  document.body.classList.add("print-mode")
+  window.addEventListener("afterprint", cleanupPrintMode, { once: true })
+  window.print()
+  window.setTimeout(cleanupPrintMode, 5000)
+}
+
+function keRaporCetakDariRekap(
+  rekap: RekapData["rekap"][number] | undefined,
+  periode: RekapData["periode"],
+  kelasNama: string
+): RaporCetakData | null {
+  if (!rekap) return null
+  return {
+    nama: rekap.nama,
+    kelas: kelasNama,
+    nisn: rekap.nisn,
+    semester: periode?.nama,
+    tahunAjaran: periode?.tahunAjaran,
+    periodeNama: periode?.nama,
+    tanggalRapor: periode?.tanggalRapor,
+    nilai: rekap.nilaiMapel.map((m) => ({
+      mataPelajaran: m.mataPelajaran,
+      angka: Math.round(Number(m.nilaiAkhirMapelAdj ?? m.nilaiAkhirMapel ?? m.nilaiGabungan ?? 0)),
+    })),
+    kehadiran: {
+      total: 0,
+      hadir: rekap.totalHadir ?? 0,
+      sakit: rekap.totalSakit ?? 0,
+      izin: rekap.totalIzin ?? 0,
+      alpha: rekap.totalAlpha ?? 0,
+    },
+    peringkat: rekap.ranking ?? rekap.peringkatOtomatis,
+    catatanWali: null,
+  }
 }
 
 function formatTanggal(dateStr: string | null | undefined): string {
@@ -110,6 +159,7 @@ export function GuruRaporView() {
   const [kelasId, setKelasId] = React.useState("")
   const [loadingKelas, setLoadingKelas] = React.useState(true)
   const [periodeAjaranId, setPeriodeAjaranId] = React.useState("")
+  const [periodeList, setPeriodeList] = React.useState<Array<{ id: string; nama: string; tahunAjaran: string; semester: string; aktif?: boolean }>>([])
 
   const [students, setStudents] = React.useState<SiswaOption[]>([])
   const [selectedStudentId, setSelectedStudentId] = React.useState("")
@@ -128,6 +178,12 @@ export function GuruRaporView() {
   const [showRekap, setShowRekap] = React.useState(false)
   const [rekapData, setRekapData] = React.useState<RekapData | null>(null)
   const [loadingRekap, setLoadingRekap] = React.useState(false)
+  const [cetakData, setCetakData] = React.useState<RaporCetakData | null>(null)
+
+  React.useEffect(() => {
+    if (!cetakData) return
+    cetakRapor()
+  }, [cetakData])
 
   const detailSetters = React.useMemo(
     () => ({ setCatatan, setRanking, setKedisiplinan, setKemandirian, setTingkahLaku, setPrestasi }),
@@ -162,9 +218,10 @@ export function GuruRaporView() {
     let mounted = true
     async function load() {
       setLoadingKelas(true)
-      const [kelasRes, periodeRes] = await Promise.all([
+      const [kelasRes, periodeRes, semuaPeriodeRes] = await Promise.all([
         getDaftarKelasYangDiajarGuru(),
         getPeriodeAjaranAktif(),
+        getDaftarPeriodeAjaran(),
       ])
       if (!mounted) return
       if (kelasRes.success && kelasRes.data) {
@@ -174,6 +231,9 @@ export function GuruRaporView() {
         if (unik.length > 0) {
           setKelasId(unik[0].kelasId)
         }
+      }
+      if (semuaPeriodeRes.success && semuaPeriodeRes.data) {
+        setPeriodeList(semuaPeriodeRes.data as Array<{ id: string; nama: string; tahunAjaran: string; semester: string; aktif?: boolean }>)
       }
       if (periodeRes.success && periodeRes.data?.id) {
         setPeriodeAjaranId(periodeRes.data.id)
@@ -342,15 +402,20 @@ export function GuruRaporView() {
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="rap-guru-periode" className="text-xs font-semibold uppercase tracking-wider text-slate-700">Periode</label>
-            <input
+            <label htmlFor="rap-guru-periode" className="text-xs font-semibold uppercase tracking-wider text-slate-700">Periode (Aktif = nilai berjalan, lainnya = riwayat)</label>
+            <select
               id="rap-guru-periode"
-              type="text"
-              value={periodeAjaranId ? "Periode aktif" : "Memuat periode..."}
-              readOnly
-              disabled
-              className="w-full h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-500"
-            />
+              value={periodeAjaranId}
+              onChange={(e) => setPeriodeAjaranId(e.target.value)}
+              className="w-full h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus:ring-2 focus:ring-yellow-500"
+            >
+              <option value="">— Pilih Periode —</option>
+              {periodeList.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.nama} ({p.tahunAjaran}){p.aktif ? " • Aktif" : " • Riwayat"}
+                </option>
+              ))}
+            </select>
           </div>
         </CardContent>
       </Card>
@@ -541,7 +606,7 @@ export function GuruRaporView() {
                     <th className="p-3 text-center">Kehadiran</th>
                     <th className="p-3 text-center">Alpha</th>
                     <th className="p-3 text-center">Ranking</th>
-                    <th className="p-3 pr-5 text-center">Ranking Auto</th>
+                    <th className="p-3 pr-5 text-center">Cetak Individu</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -588,9 +653,23 @@ export function GuruRaporView() {
                         {r.ranking ? <span className="bg-teal-50 text-teal-700 px-2 py-0.5 rounded-lg border border-teal-200">{r.ranking}</span> : "-"}
                       </td>
                       <td className="p-3 pr-5 text-center">
-                        <span className="text-xs font-bold text-slate-700">
-                          {r.peringkatOtomatis !== null ? `#${r.peringkatOtomatis}` : "-"}
-                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setCetakData(
+                              keRaporCetakDariRekap(
+                                r,
+                                rekapData.periode,
+                                kelasList.find((k) => k.kelasId === kelasId)?.namaKelas || ""
+                              )
+                            )
+                          }}
+                          className="rounded-xl min-h-[36px] text-xs font-bold"
+                        >
+                          <Printer className="h-3.5 w-3.5 mr-1" />
+                          Cetak
+                        </Button>
                       </td>
                     </tr>
                     </React.Fragment>
@@ -601,6 +680,7 @@ export function GuruRaporView() {
           </CardContent>
         )}
       </Card>
+      <RaporCetakIndividu data={cetakData} />
     </div>
   )
 }

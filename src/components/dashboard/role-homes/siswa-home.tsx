@@ -9,7 +9,6 @@ import {
   Award,
   CalendarCheck2,
   Clock,
-  CreditCard,
   FileCheck2,
   GraduationCap,
   Sparkles,
@@ -196,15 +195,15 @@ export function SiswaDashboardHome({ user }: { user: DashboardUser }) {
               hint={`${data.hadir} hadir dari ${data.totalAbsensi} absensi`}
             />
             <StatCard
-              label="Status SPP"
-              value={data.spp?.status || "Belum Ada"}
-              icon={CreditCard}
-              tone={data.spp?.status === "Lunas" ? "success" : "warning"}
-              href="/dashboard/tagihan"
+              label="Nilai Rata-rata"
+              value={data.rataRataNilai != null ? `${data.rataRataNilai}` : "Belum Ada"}
+              icon={Award}
+              tone={data.rataRataNilai != null ? "gold" : "slate"}
+              href="/dashboard/rapor"
               hint={
-                data.spp
-                  ? data.spp.namaTagihan
-                  : `SPP ${new Date().toLocaleDateString("id-ID", { month: "long" })}`
+                data.daftarNilai[0]
+                  ? `${data.daftarNilai[0].mapel} • ${data.daftarNilai[0].nilai}`
+                  : "Lihat rapor semester"
               }
             />
           </div>

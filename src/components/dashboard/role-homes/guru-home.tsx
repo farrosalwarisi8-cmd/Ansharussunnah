@@ -125,7 +125,7 @@ export function GuruDashboardHome() {
           value: `${data.jumlahKelas} kelas`,
           icon: Users2,
           tone: "gold",
-          href: "/dashboard/kelas",
+          href: "/dashboard/absensi",
           hint: `Total ${data.jumlahSantri} Santri`,
         },
         {

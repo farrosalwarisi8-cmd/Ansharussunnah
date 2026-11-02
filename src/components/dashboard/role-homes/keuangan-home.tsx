@@ -73,10 +73,10 @@ const ACTION_CARDS = [
     cta: "Buka Keuangan",
   },
   {
-    title: "Verifikasi Pendaftaran Baru",
+    title: "Verifikasi Bukti Pembayaran",
     description:
-      "Periksa berkas pendaftar, atur biaya PPDB, dan aktifkan akun wali setelah disetujui.",
-    href: "/dashboard/verifikasi-pendaftaran",
+      "Periksa bukti transfer wali, setujui atau tolak, dan pantau antrean verifikasi kasir.",
+    href: "/dashboard/keuangan",
     icon: Eye,
     tone: "border-slate-200 bg-white hover:border-slate-300",
     cta: "Buka Verifikasi",

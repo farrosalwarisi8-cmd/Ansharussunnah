@@ -32,6 +32,17 @@ const ADMIN_MANAGEMENT_PREFIXES = [
 
 const KEUNGAN_ONLY_PREFIXES = ["/dashboard/keuangan", "/dashboard/daftar-siswa"]
 
+// Halaman kasir tagihan hanya untuk keuangan dan ortu (guru wali lihat via rapor).
+// Siswa ditolak action; layout mengarahkan lebih awal agar tidak bingung.
+const TAGIHAN_PREFIXES = ["/dashboard/tagihan"]
+
+// Berkas hanya untuk orang tua (wali), bukan siswa/guru/keuangan.
+const BERKAS_PREFIXES = ["/dashboard/berkas"]
+
+// Rekap nilai dan rapor: guru/akademik penuh, siswa/ortu read-only miliknya.
+// Layout hanya memblokir keuangan murni; detail tetap dijaga action server.
+const NILAI_PREFIXES = ["/dashboard/rekap-nilai", "/dashboard/rapor"]
+
 function isAdminManagementRoute(pathname: string): boolean {
   return ADMIN_MANAGEMENT_PREFIXES.some(
     (p) => pathname === p || pathname.startsWith(p + "/")
@@ -40,6 +51,24 @@ function isAdminManagementRoute(pathname: string): boolean {
 
 function isKeuanganRoute(pathname: string): boolean {
   return KEUNGAN_ONLY_PREFIXES.some(
+    (p) => pathname === p || pathname.startsWith(p + "/")
+  )
+}
+
+function isTagihanRoute(pathname: string): boolean {
+  return TAGIHAN_PREFIXES.some(
+    (p) => pathname === p || pathname.startsWith(p + "/")
+  )
+}
+
+function isBerkasRoute(pathname: string): boolean {
+  return BERKAS_PREFIXES.some(
+    (p) => pathname === p || pathname.startsWith(p + "/")
+  )
+}
+
+function isNilaiRoute(pathname: string): boolean {
+  return NILAI_PREFIXES.some(
     (p) => pathname === p || pathname.startsWith(p + "/")
   )
 }
@@ -80,6 +109,30 @@ export default async function DashboardLayout({
 
     if (isKeuanganRoute(pathname) && user.role !== Role.ADMIN_KEUANGAN) {
       if (!isAcademicAdmin) redirect("/dashboard?akses=ditolak")
+    }
+
+    // Tagihan: hanya keuangan, ortu, dan super admin. Siswa, guru, dan
+    // akademik diarahkan ke beranda agar tidak bingung.
+    if (
+      isTagihanRoute(pathname) &&
+      user.role !== Role.ADMIN_KEUANGAN &&
+      user.role !== Role.ORANG_TUA &&
+      user.role !== Role.SUPER_ADMIN
+    ) {
+      redirect("/dashboard?akses=ditolak")
+    }
+
+    // Berkas: hanya orang tua. Penjaga akhir tetap di action berkas.
+    if (isBerkasRoute(pathname) && user.role !== Role.ORANG_TUA) {
+      if (user.role !== Role.SUPER_ADMIN) redirect("/dashboard?akses=ditolak")
+    }
+
+    // Rekap dan rapor: keuangan murni tidak punya hak nilai.
+    if (
+      isNilaiRoute(pathname) &&
+      (user.role === Role.ADMIN_KEUANGAN)
+    ) {
+      redirect("/dashboard?akses=ditolak")
     }
   } catch {
     // Jika header tidak tersedia, lanjutkan — action server tetap mengamankan.

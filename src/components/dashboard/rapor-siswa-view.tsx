@@ -5,8 +5,12 @@ import { getRaporSiswa, getRaporAnak } from "@/actions/rapor"
 import { getDaftarPeriodeAjaran } from "@/actions/periode-ajaran"
 import { Card, CardContent } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
+import { Button } from "@/components/ui/button"
 import Image from "next/image"
+import { Printer, Award, CalendarCheck2, Trophy } from "lucide-react"
 import { PageSkeleton } from "@/components/ui/page-skeleton"
+import { angkaKeTerbilang, angkaKeHuruf } from "@/lib/terbilang"
+import { RaporCetakIndividu, type RaporCetakData } from "@/components/dashboard/rapor-cetak-individu"
 
 function formatTanggal(dateStr: string | null | undefined): string {
   if (!dateStr) return "-"
@@ -21,7 +25,43 @@ function formatTanggal(dateStr: string | null | undefined): string {
   }
 }
 
-type PeriodeItem = { id: string; nama: string; tahunAjaran: string; semester: string }
+function cleanupPrintMode() {
+  document.body.classList.remove("print-mode")
+}
+
+function cetakRapor() {
+  document.body.classList.add("print-mode")
+  window.addEventListener("afterprint", cleanupPrintMode, { once: true })
+  window.print()
+  window.setTimeout(cleanupPrintMode, 5000)
+}
+
+function labelSemester(periode: { nama: string; semester: string; tahunAjaran: string }): string {
+  const sem = periode.semester?.toLowerCase().includes("genap") ? "Genap" : "Ganjil"
+  return `Semester ${sem} • ${periode.tahunAjaran}`
+}
+
+function keRaporCetak(raporData: RaporData): RaporCetakData {
+  const nama = raporData.identitas.nama || raporData.identitas.namaSiswa || "Santri"
+  return {
+    nama,
+    kelas: raporData.identitas.kelas,
+    nisn: raporData.identitas.nisn,
+    semester: labelSemester(raporData.periode),
+    tahunAjaran: raporData.periode.tahunAjaran,
+    periodeNama: raporData.periode.nama,
+    tanggalRapor: raporData.periode.tanggalRapor,
+    nilai: raporData.nilaiPerMapel.map((m) => ({
+      mataPelajaran: m.mataPelajaran,
+      angka: Math.round(Number(m.nilaiAkhir ?? m.nilaiGabungan ?? 0)),
+    })),
+    kehadiran: raporData.kehadiran,
+    catatanWali: raporData.catatan,
+    peringkat: raporData.ranking,
+  }
+}
+
+type PeriodeItem = { id: string; nama: string; tahunAjaran: string; semester: string; aktif?: boolean }
 type RaporData = {
   identitas: { nama?: string; namaSiswa?: string; nisn: string; kelas: string; jenjang: string }
   periode: { nama: string; tahunAjaran: string; semester: string; tanggalRapor?: string | null }
@@ -32,13 +72,16 @@ type RaporData = {
     rataRataUjian: number
     rataRataTugas: number
     nilaiGabungan: number
+    nilaiAkhir?: number | null
     jumlahUjian: number
     jumlahTugas: number
   }>
   rataRataKeseluruhan: number
+  rataRataKeseluruhanAkhir?: number
   kehadiran: { total: number; hadir: number; sakit: number; izin: number; alpha: number; persentase: string }
   catatan?: string | null
   ranking?: number | null
+  peringkatOtomatis?: number | null
   sikap?: {
     kedisiplinan: number | null
     kemandirian: number | null
@@ -70,8 +113,10 @@ export function SiswaOrangTuaRaporView({
         if (result.success && result.data) {
           const data = result.data as PeriodeItem[]
           setPeriodes(data)
-          if (data.length > 0) {
-            setSelectedPeriodeId(data[0].id)
+          // Default ke periode aktif bila ada, jika tidak pakai yang terbaru.
+          const aktif = data.find((p) => p.aktif) || data[0]
+          if (aktif) {
+            setSelectedPeriodeId(aktif.id)
           }
         }
       } catch {
@@ -136,25 +181,53 @@ export function SiswaOrangTuaRaporView({
     return <EmptyState title="Belum Ada Periode Ajaran" description="Belum ada periode ajaran yang tersedia." />
   }
 
+  const periodeAktif = periodes.find((p) => p.id === selectedPeriodeId) || null
+  const riwayat = periodes.filter((p) => p.id !== selectedPeriodeId)
+
   return (
     <div className="space-y-6">
-      {/* Period Selector */}
+      {/* Langkah 1-2: pilih anak sudah di atas, pilih semester di sini */}
       <Card className="p-4 sm:p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-          <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Pilih Periode:
-          </label>
-          <select
-            value={selectedPeriodeId}
-            onChange={(e) => setSelectedPeriodeId(e.target.value)}
-            className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-yellow-500"
-          >
-            {periodes.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.nama} ({p.tahunAjaran})
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-yellow-500 text-xs font-black text-white">2</span>
+            Pilih Semester
+          </div>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <select
+              value={selectedPeriodeId}
+              onChange={(e) => setSelectedPeriodeId(e.target.value)}
+              className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-yellow-500"
+            >
+              {periodes.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {labelSemester({ nama: p.nama, semester: p.semester, tahunAjaran: p.tahunAjaran })}
+                  {p.aktif ? " • Aktif" : ""}
+                </option>
+              ))}
+            </select>
+            {periodeAktif && (
+              <span className="text-xs text-slate-500">
+                {periodeAktif.aktif
+                  ? "Ini semester berjalan. Nilai baru masuk ke sini."
+                  : "Ini riwayat semester lalu. Nilai tidak berubah."}
+              </span>
+            )}
+          </div>
+          {riwayat.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {riwayat.slice(0, 4).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setSelectedPeriodeId(p.id)}
+                  className="text-xs font-semibold text-yellow-700 bg-yellow-50 border border-yellow-200 rounded-xl px-3 py-1.5 hover:bg-yellow-100"
+                >
+                  Lihat {labelSemester({ nama: p.nama, semester: p.semester, tahunAjaran: p.tahunAjaran })}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </Card>
 
@@ -167,7 +240,10 @@ export function SiswaOrangTuaRaporView({
       )}
 
       {!fetchingRapor && !error && raporData && (
-        <DigitalRaporCard raporData={raporData} />
+        <>
+          <DigitalRaporCard raporData={raporData} />
+          <RaporCetakIndividu data={keRaporCetak(raporData)} />
+        </>
       )}
     </div>
   )
@@ -179,7 +255,18 @@ export function SiswaOrangTuaRaporView({
 function DigitalRaporCard({ raporData }: { raporData: RaporData }) {
   const studentName = raporData.identitas.nama || raporData.identitas.namaSiswa || "Santri"
 
-  const rerata = Number(raporData.rataRataKeseluruhan).toFixed(2)
+  const rerata =
+    raporData.rataRataKeseluruhanAkhir ?? Number(raporData.rataRataKeseluruhan)
+  const rerataTampil = Number(rerata).toFixed(1)
+  const nilaiSederhana = raporData.nilaiPerMapel.map((sub) => {
+    const angka = Math.round(Number(sub.nilaiAkhir ?? sub.nilaiGabungan ?? 0))
+    return {
+      mataPelajaran: sub.mataPelajaran,
+      angka,
+      huruf: angkaKeHuruf(angka),
+      terbilang: angkaKeTerbilang(angka),
+    }
+  })
 
   return (
     <Card className="shadow-xl overflow-hidden print:border-none print:shadow-none">
@@ -189,128 +276,103 @@ function DigitalRaporCard({ raporData }: { raporData: RaporData }) {
           <Image src="/anshorussunnah-logo.webp" alt="Logo Anshorussunnah" fill sizes="48px" className="object-contain" />
         </div>
         <h2 className="text-xl sm:text-2xl font-black tracking-tight uppercase">
-          Laporan Hasil Penilaian Santri (Rapor)
+          Rapor Hasil Belajar
         </h2>
         <p className="text-xs sm:text-sm text-yellow-300/90 font-medium mt-1">
-          Pondok Pesantren &amp; Sekolah Islam Terpadu Anshorussunnah
+          {studentName} • {raporData.identitas.kelas} • {labelSemester(raporData.periode)}
         </p>
-        {raporData.jenisRapor && (
-          <p className="text-sm font-black tracking-wide text-emerald-300 mt-2">
-            {raporData.jenisRapor}
-          </p>
-        )}
       </div>
 
       <CardContent className="p-6 sm:p-8 space-y-6">
-        {/* Student Biodata Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs">
-          <div>
-            <span className="text-slate-400 block">Nama Santri</span>
-            <span className="font-bold text-slate-800 text-sm">{studentName}</span>
+        {/* Ringkasan 3 langkah mudah */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="p-4 rounded-2xl bg-yellow-50 border border-yellow-200 text-center">
+            <Award className="h-5 w-5 mx-auto text-yellow-600" />
+            <p className="text-xs text-yellow-700 font-semibold mt-1">Rata-rata Nilai</p>
+            <p className="text-2xl font-black text-yellow-800">{rerataTampil}</p>
           </div>
-          <div>
-            <span className="text-slate-400 block">NISN</span>
-            <span className="font-semibold text-slate-800 font-mono">{raporData.identitas.nisn}</span>
+          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-center">
+            <Trophy className="h-5 w-5 mx-auto text-emerald-600" />
+            <p className="text-xs text-emerald-700 font-semibold mt-1">Peringkat Kelas</p>
+            <p className="text-2xl font-black text-emerald-800">
+              {raporData.ranking ? `#${raporData.ranking}` : "-"}
+            </p>
           </div>
-          <div>
-            <span className="text-slate-400 block">Kelas</span>
-            <span className="font-semibold text-slate-800">{raporData.identitas.kelas}</span>
-          </div>
-          <div>
-            <span className="text-slate-400 block">Semester / T.A</span>
-            <span className="font-semibold text-slate-800">
-              {raporData.periode.nama} ({raporData.periode.tahunAjaran})
-            </span>
+          <div className="p-4 rounded-2xl bg-sky-50 border border-sky-200 text-center">
+            <CalendarCheck2 className="h-5 w-5 mx-auto text-sky-600" />
+            <p className="text-xs text-sky-700 font-semibold mt-1">Kehadiran</p>
+            <p className="text-2xl font-black text-sky-800">{raporData.kehadiran.persentase}</p>
+            <p className="text-[11px] text-sky-600">
+              {raporData.kehadiran.hadir} hadir • {raporData.kehadiran.sakit} sakit • {raporData.kehadiran.izin} izin • {raporData.kehadiran.alpha} tanpa keterangan
+            </p>
           </div>
         </div>
 
-        {raporData.periode.tanggalRapor && (
-          <p className="text-xs text-slate-500 -mt-2 text-right">
-            Diterbitkan: {formatTanggal(raporData.periode.tanggalRapor)}
-          </p>
-        )}
+        <Button
+          type="button"
+          onClick={cetakRapor}
+          className="w-full sm:w-auto rounded-xl min-h-[48px] text-sm font-bold"
+        >
+          <Printer className="h-4 w-4 mr-2" />
+          Cetak Rapor
+        </Button>
 
-        {/* Subjects Table */}
-        {raporData.nilaiPerMapel.length > 0 ? (
-          <div className="overflow-x-auto rounded-2xl border border-slate-200">
-            <table className="w-full text-xs sm:text-sm text-left">
+        {/* Daftar nilai sederhana */}
+        {nilaiSederhana.length > 0 ? (
+          <div className="overflow-hidden rounded-2xl border border-slate-200">
+            <table className="w-full text-sm text-left">
               <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[11px] border-b border-slate-200">
                 <tr>
                   <th className="p-3 pl-4">Mata Pelajaran</th>
-                  <th className="p-3 text-center">Rata Ujian</th>
-                  <th className="p-3 text-center">Rata Tugas</th>
-                  <th className="p-3 text-center">Nilai Gabungan</th>
-                  <th className="p-3 text-center">Jumlah Ujian</th>
-                  <th className="p-3 text-center">Jumlah Tugas</th>
+                  <th className="p-3 text-center">Angka</th>
+                  <th className="p-3 text-center">Huruf</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {raporData.nilaiPerMapel.map((sub, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50/60">
-                    <td className="p-3 pl-4 font-bold text-slate-800">{sub.mataPelajaran}</td>
-                    <td className="p-3 text-center font-medium text-slate-700">{sub.rataRataUjian}</td>
-                    <td className="p-3 text-center font-medium text-slate-700">{sub.rataRataTugas}</td>
-                    <td className="p-3 text-center font-black text-yellow-700 bg-yellow-50/50">
-                      {sub.nilaiGabungan}
+                {nilaiSederhana.map((sub) => (
+                  <tr key={sub.mataPelajaran} className="hover:bg-slate-50/60">
+                    <td className="p-3 pl-4 font-bold text-slate-800">
+                      {sub.mataPelajaran}
+                      <span className="block text-[11px] font-normal text-slate-500">{sub.terbilang}</span>
                     </td>
-                    <td className="p-3 text-center text-slate-500">{sub.jumlahUjian}</td>
-                    <td className="p-3 text-center text-slate-500">{sub.jumlahTugas}</td>
+                    <td className="p-3 text-center font-black text-yellow-700 text-lg">
+                      {sub.angka}
+                    </td>
+                    <td className="p-3 text-center font-bold text-slate-700">
+                      {sub.huruf}
+                    </td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot className="bg-slate-50 font-bold text-slate-800 border-t border-slate-200">
-                <tr>
-                  <td colSpan={3} className="p-3 pl-4 uppercase text-xs">
-                    Rata-Rata Nilai Kumulatif
-                  </td>
-                  <td className="p-3 text-center text-base text-yellow-600 font-extrabold">
-                    {rerata}
-                  </td>
-                  <td className="p-3 text-center">{raporData.nilaiPerMapel.reduce((a, m) => a + m.jumlahUjian, 0)}</td>
-                  <td className="p-3 text-center">{raporData.nilaiPerMapel.reduce((a, m) => a + m.jumlahTugas, 0)}</td>
-                </tr>
-              </tfoot>
             </table>
           </div>
         ) : (
-          <EmptyState title="Belum Ada Data Nilai" description="Belum ada data penilaian untuk periode ini." />
+          <EmptyState
+            title="Belum Ada Nilai Semester Ini"
+            description="Nilai akan muncul di sini setelah guru memasukkan nilai tugas dan ujian semester berjalan. Semester lalu bisa dilihat lewat tombol Riwayat di atas."
+          />
         )}
 
         {/* Penilaian Sikap & Perilaku */}
         <SikapSection sikap={raporData.sikap} />
 
-        {/* Kehadiran & Catatan */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-700 block">
-              Rekapitulasi Kehadiran
-            </span>
-            <div className="text-xs space-y-1 text-slate-600">
-              <div className="flex justify-between"><span>Hadir:</span> <strong>{raporData.kehadiran.hadir} Hari</strong></div>
-              <div className="flex justify-between"><span>Izin:</span> <strong>{raporData.kehadiran.izin} Hari</strong></div>
-              <div className="flex justify-between"><span>Sakit:</span> <strong>{raporData.kehadiran.sakit} Hari</strong></div>
-              <div className="flex justify-between"><span>Alpa:</span> <strong>{raporData.kehadiran.alpha} Hari</strong></div>
-              <div className="flex justify-between"><span>Persentase:</span> <strong>{raporData.kehadiran.persentase}</strong></div>
-            </div>
-          </div>
-
-          <div className="md:col-span-2 p-4 rounded-2xl bg-yellow-50/70 border border-yellow-200 space-y-1.5">
-            <span className="text-xs font-bold uppercase tracking-wider text-yellow-800 block">
-              Catatan &amp; Bimbingan Wali Kelas
-            </span>
-            {raporData.catatan ? (
-              <p className="text-xs sm:text-sm text-yellow-900 leading-relaxed italic">
-                &ldquo;{raporData.catatan}&rdquo;
-              </p>
-            ) : (
-              <p className="text-xs text-yellow-600 italic">Belum ada catatan wali kelas.</p>
-            )}
-            {raporData.ranking && (
-              <div className="pt-2 text-right text-[11px] font-bold text-yellow-700">
-                Ranking: {raporData.ranking}
-              </div>
-            )}
-          </div>
+        {/* Catatan wali dengan bahasa sederhana */}
+        <div className="p-4 rounded-2xl bg-yellow-50/70 border border-yellow-200 space-y-1.5">
+          <span className="text-xs font-bold uppercase tracking-wider text-yellow-800 block">
+            Pesan Wali Kelas
+          </span>
+          {raporData.catatan ? (
+            <p className="text-xs sm:text-sm text-yellow-900 leading-relaxed">
+              {raporData.catatan}
+            </p>
+          ) : (
+            <p className="text-xs text-yellow-600 italic">Belum ada pesan wali kelas untuk semester ini.</p>
+          )}
+          {raporData.periode.tanggalRapor && (
+            <p className="text-[11px] text-yellow-700">
+              Diterbitkan: {formatTanggal(raporData.periode.tanggalRapor)}
+            </p>
+          )}
         </div>
       </CardContent>
     </Card>
