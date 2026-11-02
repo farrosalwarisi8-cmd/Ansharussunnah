@@ -12,6 +12,7 @@ const {
   mockPembayaranSiswaFindMany,
   mockPembayaranSiswaCount,
   mockSiswaFindMany,
+  mockTagihanSiswaCount,
   mockTagihanSiswaFindMany,
   mockTagihanSiswaFindUnique,
   mockTagihanSiswaGroupBy,
@@ -26,6 +27,7 @@ const {
   mockPembayaranSiswaFindMany: vi.fn(),
   mockPembayaranSiswaCount: vi.fn(),
   mockSiswaFindMany: vi.fn(),
+  mockTagihanSiswaCount: vi.fn(),
   mockTagihanSiswaFindMany: vi.fn(),
   mockTagihanSiswaFindUnique: vi.fn(),
   mockTagihanSiswaGroupBy: vi.fn(),
@@ -54,6 +56,7 @@ vi.mock("@/lib/prisma", () => ({
     tagihanSiswa: {
       findMany: mockTagihanSiswaFindMany,
       findUnique: mockTagihanSiswaFindUnique,
+      count: mockTagihanSiswaCount,
       groupBy: mockTagihanSiswaGroupBy,
       update: mockTagihanSiswaUpdate,
       updateMany: mockTagihanSiswaUpdateMany,
@@ -105,6 +108,7 @@ vi.mock("next/cache", () => ({
 import {
   batalkanTagihanSpp,
   getDaftarPembayaranPendingVerifikasi,
+  getDaftarTagihanSppPerSiswa,
   getDaftarTransaksiKeuangan,
   getRekapSppPerKelas,
   getRekapSppPerJenjang,
@@ -942,5 +946,108 @@ describe("getRingkasanGrafikKeuangan", () => {
 
     expect(result.success).toBe(false)
     expect(mockPembayaranSiswaAggregate).not.toHaveBeenCalled()
+  })
+})
+
+// ========================================================
+// getDaftarTagihanSppPerSiswa — daftar ID tagihan untuk kasir
+// ========================================================
+
+describe("getDaftarTagihanSppPerSiswa", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const barisTagihan = {
+    id: "tagihan-1",
+    siswaId: "siswa-1",
+    bulan: 9,
+    tahun: 2026,
+    namaTagihan: "SPP September 2026",
+    nominal: { toString: () => "500000" },
+    totalTerbayar: { toString: () => "0" },
+    status: "BELUM_BAYAR",
+    jatuhTempo: new Date("2026-09-10T23:59:59Z"),
+    siswa: {
+      nisn: "123",
+      user: { nama: "Ahmad Fauzi" },
+      kelas: {
+        id: "kelas-7a",
+        nama: "7A",
+        jenjang: { id: "jenjang-ts", nama: "Tsanawiyah" },
+      },
+    },
+  }
+
+  it("mengembalikan nama siswa dan ID tagihan per baris", async () => {
+    setupAdminAuth()
+    mockTagihanSiswaFindMany.mockResolvedValue([barisTagihan])
+    mockTagihanSiswaCount.mockResolvedValue(1)
+
+    const result = await getDaftarTagihanSppPerSiswa({ bulan: 9, tahun: 2026 })
+
+    expect(result.success).toBe(true)
+    expect(result.data!.periodeDipakai).toBe("September 2026")
+    expect(result.data!.items).toHaveLength(1)
+    expect(result.data!.items[0]).toMatchObject({
+      tagihanId: "tagihan-1",
+      siswaId: "siswa-1",
+      namaSiswa: "Ahmad Fauzi",
+      namaKelas: "7A",
+      namaJenjang: "Tsanawiyah",
+      nominal: 500000,
+      sisaTunggakan: 500000,
+    })
+    expect(result.data!.terpotong).toBe(false)
+    expect(mockTagihanSiswaFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 1000 }),
+    )
+  })
+
+  it("meneruskan filter jenjang dan kelas ke query", async () => {
+    setupAdminAuth()
+    mockTagihanSiswaFindMany.mockResolvedValue([])
+    mockTagihanSiswaCount.mockResolvedValue(0)
+
+    await getDaftarTagihanSppPerSiswa({ bulan: 9, tahun: 2026, jenjangId: "jenjang-ts" })
+
+    expect(mockTagihanSiswaFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          siswa: { kelas: { jenjangId: "jenjang-ts" } },
+        }),
+      }),
+    )
+
+    await getDaftarTagihanSppPerSiswa({ bulan: 9, tahun: 2026, kelasId: "kelas-7a" })
+
+    expect(mockTagihanSiswaFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          siswa: { kelasId: "kelas-7a" },
+        }),
+      }),
+    )
+  })
+
+  it("menandai terpotong bila total melebihi batas 1000 baris", async () => {
+    setupAdminAuth()
+    mockTagihanSiswaFindMany.mockResolvedValue([barisTagihan])
+    mockTagihanSiswaCount.mockResolvedValue(1500)
+
+    const result = await getDaftarTagihanSppPerSiswa({ bulan: 9, tahun: 2026 })
+
+    expect(result.success).toBe(true)
+    expect(result.data!.terpotong).toBe(true)
+  })
+
+  it("menolak non-admin tanpa query database", async () => {
+    setupNonAdminAuth()
+
+    const result = await getDaftarTagihanSppPerSiswa({ bulan: 9, tahun: 2026 })
+
+    expect(result.success).toBe(false)
+    expect(mockTagihanSiswaFindMany).not.toHaveBeenCalled()
+    expect(mockTagihanSiswaCount).not.toHaveBeenCalled()
   })
 })

@@ -2368,6 +2368,177 @@ export async function getRekeningPembayaran(): Promise<
   }
 }
 
+// ========================================================
+// 7E. ADMIN KEUANGAN: DAFTAR TAGIHAN SPP PER SISWA (UNTUK KASIR)
+//     Menampilkan nama siswa + ID tagihan SPP per bulan agar kasir mudah
+//     menyalin ID untuk form pembayaran manual. Dikelompokkan di client
+//     per jenjang dan kelas. Hanya periode berjalan yang bisa dipilih
+//     default; filter jenjang/kelas opsional untuk mempersempit daftar.
+// ========================================================
+
+export type TagihanSiswaKasirItem = {
+  tagihanId: string
+  siswaId: string
+  namaSiswa: string
+  nisn: string | null
+  kelasId: string | null
+  namaKelas: string
+  jenjangId: string | null
+  namaJenjang: string
+  bulan: number | null
+  tahun: number | null
+  namaTagihan: string
+  nominal: number
+  totalTerbayar: number
+  sisaTunggakan: number
+  status: string
+  jatuhTempo: Date
+}
+
+export async function getDaftarTagihanSppPerSiswa(filter?: {
+  bulan?: number
+  tahun?: number
+  jenjangId?: string
+  kelasId?: string
+}): Promise<
+  ActionResponse<{
+    periodeDipakai: string
+    items: TagihanSiswaKasirItem[]
+    terpotong: boolean
+  }>
+> {
+  try {
+    await requireAdminKeuangan()
+
+    const validated = filter
+      ? rekapSppFilterSchema
+          .extend({
+            jenjangId: rekapSppFilterSchema.shape.periodeAjaranId.optional(),
+            kelasId: rekapSppFilterSchema.shape.periodeAjaranId.optional(),
+          })
+          .safeParse(filter)
+      : { success: true as const, data: {} }
+    if (!validated.success) {
+      return {
+        success: false,
+        message: "Parameter filter tidak valid",
+        errors: validated.error.flatten().fieldErrors,
+      }
+    }
+
+    const data = validated.data as {
+      bulan?: number
+      tahun?: number
+      jenjangId?: string
+      kelasId?: string
+    }
+    const now = new Date()
+    const bulan = data.bulan ?? now.getMonth() + 1
+    const tahun = data.tahun ?? now.getFullYear()
+    const jenjangId = data.jenjangId
+    const kelasId = data.kelasId
+
+    // Cache per kombinasi filter 60 detik: daftar yang sama untuk semua kasir.
+    const kunciFilter = `${tahun}-${bulan}:${jenjangId ?? "-"}:${kelasId ?? "-"}`
+    return cachedJson<
+      ActionResponse<{
+        periodeDipakai: string
+        items: TagihanSiswaKasirItem[]
+        terpotong: boolean
+      }>
+    >(`dash:keuangan:tagihan-siswa:${kunciFilter}`, 60, async () => {
+      // Batas pengaman 1000 baris terbaru agar UI kasir tetap ringan.
+      const BATAS_BARIS = 1000
+      const whereTagihan: Record<string, unknown> = {
+        jenisTagihan: "SPP",
+        bulan,
+        tahun,
+        deleted_at: null,
+      }
+      if (kelasId) {
+        whereTagihan.siswa = { kelasId }
+      } else if (jenjangId) {
+        whereTagihan.siswa = { kelas: { jenjangId } }
+      }
+
+      const [tagihanList, total] = await Promise.all([
+        prisma.tagihanSiswa.findMany({
+          where: whereTagihan,
+          select: {
+            id: true,
+            siswaId: true,
+            bulan: true,
+            tahun: true,
+            namaTagihan: true,
+            nominal: true,
+            totalTerbayar: true,
+            status: true,
+            jatuhTempo: true,
+            siswa: {
+              select: {
+                nisn: true,
+                user: { select: { nama: true } },
+                kelas: {
+                  select: {
+                    id: true,
+                    nama: true,
+                    jenjang: { select: { id: true, nama: true } },
+                  },
+                },
+              },
+            },
+          },
+          orderBy: [
+            { siswa: { kelas: { jenjang: { nama: "asc" } } } },
+            { siswa: { kelas: { nama: "asc" } } },
+            { siswa: { user: { nama: "asc" } } },
+          ],
+          take: BATAS_BARIS,
+        }),
+        prisma.tagihanSiswa.count({ where: whereTagihan }),
+      ])
+
+      const items: TagihanSiswaKasirItem[] = tagihanList.map((t) => {
+        const nominal = Number(t.nominal)
+        const terbayar = Number(t.totalTerbayar || 0)
+        return {
+          tagihanId: t.id,
+          siswaId: t.siswaId,
+          namaSiswa: t.siswa.user.nama,
+          nisn: t.siswa.nisn,
+          kelasId: t.siswa.kelas?.id ?? null,
+          namaKelas: t.siswa.kelas?.nama || "Tanpa Kelas",
+          jenjangId: t.siswa.kelas?.jenjang?.id ?? null,
+          namaJenjang: t.siswa.kelas?.jenjang?.nama || "-",
+          bulan: t.bulan,
+          tahun: t.tahun,
+          namaTagihan: t.namaTagihan,
+          nominal,
+          totalTerbayar: terbayar,
+          sisaTunggakan: Math.max(0, nominal - terbayar),
+          status: t.status,
+          jatuhTempo: t.jatuhTempo,
+        }
+      })
+
+      return {
+        success: true,
+        message: "Daftar tagihan SPP per siswa berhasil dimuat",
+        data: {
+          periodeDipakai: `${BULAN_NAMES[bulan]} ${tahun}`,
+          items,
+          terpotong: total > items.length,
+        },
+      }
+    })
+  } catch (error: unknown) {
+    return {
+      success: false,
+      message: toUserFriendlyError(error, "Gagal memuat daftar tagihan SPP per siswa"),
+    }
+  }
+}
+
 export async function getTagihanSppSiswa(
   siswaId: string,
   options?: { page?: number; pageSize?: number }

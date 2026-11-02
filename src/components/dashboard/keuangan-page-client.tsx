@@ -21,6 +21,9 @@ const RekapTab = dynamic(
 const KasirTab = dynamic(
   () => import("@/components/dashboard/keuangan-kasir-tab").then((m) => m.KasirTab)
 )
+const IdTagihanTab = dynamic(
+  () => import("@/components/dashboard/keuangan-id-tagihan-tab").then((m) => m.IdTagihanTab)
+)
 const LaporanTab = dynamic(
   () => import("@/components/dashboard/keuangan-laporan-tab").then((m) => m.LaporanTab)
 )
@@ -41,6 +44,7 @@ export default function KeuanganPage() {
           <TabsTrigger value="rekap" className="rounded-xl min-h-[40px] text-xs font-bold">
             <BarChart3 className="h-3.5 w-3.5 mr-1 inline" /> Rekap Kelas/Jenjang
           </TabsTrigger>
+          <TabsTrigger value="id-tagihan" className="rounded-xl min-h-[40px] text-xs font-bold">ID Tagihan Siswa</TabsTrigger>
           <TabsTrigger value="kasir" className="rounded-xl min-h-[40px] text-xs font-bold">Kasir &amp; Transaksi</TabsTrigger>
           <TabsTrigger value="laporan" className="rounded-xl min-h-[40px] text-xs font-bold">Laporan Arus Kas</TabsTrigger>
         </TabsList>
@@ -59,6 +63,10 @@ export default function KeuanganPage() {
 
         <TabsContent value="rekap" className="mt-4 space-y-4">
           <RekapTab />
+        </TabsContent>
+
+        <TabsContent value="id-tagihan" className="mt-4 space-y-4">
+          <IdTagihanTab />
         </TabsContent>
 
         <TabsContent value="kasir" className="mt-4 space-y-6">
