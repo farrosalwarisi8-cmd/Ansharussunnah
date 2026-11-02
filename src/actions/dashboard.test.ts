@@ -76,6 +76,17 @@ vi.mock("@/lib/auth", () => ({
   isAcademicAdminRole: mockIsAcademicAdminRole,
 }))
 
+// Cache dashboard harus hermetik di unit test: tanpa Redis sungguhan,
+// lewati lapisan cache dan jalankan fetcher langsung agar tiap test
+// menguji query DB-nya sendiri tanpa bocor antar test.
+vi.mock("@/lib/cache", () => ({
+  cachedJson: async (
+    _key: string,
+    _ttl: number,
+    fetcher: () => Promise<unknown>
+  ) => fetcher(),
+}))
+
 import {
   getRangkumanSiswaHome,
   getRangkumanOrangTuaHome,

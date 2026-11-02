@@ -151,8 +151,11 @@ function SiswaKeuanganSelector({
   }, [toast])
 
   React.useEffect(() => {
-    fetchStudents({})
-  }, [fetchStudents])
+    // Jangan tarik seluruh siswa saat pertama mount: daftar hanya dimuat
+    // setelah pengguna memilih jenjang atau kelas agar query tetap kecil.
+    if (!jenjangId && !kelasId) return
+    fetchStudents({ jenjangId: jenjangId || undefined, kelasId: kelasId || undefined })
+  }, [fetchStudents, jenjangId, kelasId])
 
   const handleJenjangChange = (val: string) => {
     setJenjangId(val)
@@ -233,6 +236,8 @@ function SiswaKeuanganSelector({
           <div className="flex items-center justify-center p-4 text-sm text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin mr-2" /> Memuat daftar santri...
           </div>
+        ) : !jenjangId && !kelasId ? (
+          <div className="text-sm text-slate-500 text-center p-4">Pilih jenjang atau kelas dulu untuk memuat daftar santri.</div>
         ) : filtered.length === 0 ? (
           <div className="text-sm text-slate-500 text-center p-4">Tidak ada santri ditemukan.</div>
         ) : (

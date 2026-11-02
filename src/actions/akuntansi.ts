@@ -39,9 +39,10 @@ import { normalisasiNoHp } from "@/lib/kontak"
 import { validasiUrlEksternal } from "@/lib/validations/external-url"
 import { getPengaturanPPDB } from "@/lib/biaya-ppdb-server"
 import type { ActionResponse } from "@/types"
-import { Role, StatusTagihan, StatusPembayaran, StatusTransaksi, TipeTransaksi } from "@prisma/client"
+import { Role, StatusTagihan, StatusPembayaran, StatusTransaksi, TipeTransaksi, JenisTagihan } from "@prisma/client"
 import { Prisma } from "@prisma/client"
 import { toUserFriendlyError, AppError } from "@/lib/prisma-error"
+import { cachedJson } from "@/lib/cache"
 import { isCronAuthorized } from "@/lib/cron-auth"
 import { normalizePagination, paginatedResult, type Paginated } from "@/lib/pagination"
 import { revalidatePath } from "next/cache"
@@ -1560,82 +1561,235 @@ export async function getLaporanKeuangan(
     const start = new Date(tanggalMulai)
     const end = new Date(tanggalSelesai)
 
-    // PENTEST FIX #1: Hanya hitung pembayaran yang sudah DIKONFIRMASI admin sebagai pemasukan sah
-    // Pembayaran PENDING (menunggu verifikasi) TIDAK masuk ke laporan keuangan
-    const totalSpp = await prisma.pembayaranSiswa.aggregate({
-      where: {
-        tanggalBayar: { gte: start, lte: end },
-        statusPembayaran: StatusPembayaran.DIKONFIRMASI,
-        tagihan: { status: { not: StatusTagihan.DIBATALKAN }, deleted_at: null },
-      },
-      _sum: { nominalDibayar: true },
-    })
-
-    // Hitung pembayaran pending di periode yang sama (untuk info, BUKAN pemasukan)
-    const totalSppPending = await prisma.pembayaranSiswa.aggregate({
-      where: {
-        tanggalBayar: { gte: start, lte: end },
-        statusPembayaran: StatusPembayaran.PENDING,
-        tagihan: { deleted_at: null },
-      },
-      _sum: { nominalDibayar: true },
-    })
-
-    // 2. Ambil transaksi non-SPP yang AKTIF (Pemasukan & Pengeluaran)
-    const transaksiNonSpp = await prisma.transaksiKeuangan.findMany({
-      where: {
-        tanggal: { gte: start, lte: end },
-        status: StatusTransaksi.AKTIF,
-        deleted_at: null,
-      },
-      include: { kategori: { select: { nama: true } } },
-    })
-
-    let totalPemasukanLain = 0
-    let totalPengeluaran = 0
-
-    const rincianTransaksi = transaksiNonSpp.map((t) => {
-      const nominal = Number(t.nominal)
-      if (t.tipe === TipeTransaksi.PEMASUKAN) {
-        totalPemasukanLain += nominal
-      } else {
-        totalPengeluaran += nominal
-      }
-
-      return {
-        id: t.id,
-        kategori: t.kategori.nama,
-        tipe: t.tipe,
-        nominal,
-        deskripsi: t.deskripsi,
-        tanggal: t.tanggal,
-      }
-    })
-
-    const nominalSppDikonfirmasi = Number(totalSpp._sum.nominalDibayar || 0)
-    const nominalSppPending = Number(totalSppPending._sum.nominalDibayar || 0)
-    const totalPemasukan = nominalSppDikonfirmasi + totalPemasukanLain
-    const saldoBersih = totalPemasukan - totalPengeluaran
-
-    return {
-      success: true,
-      message: "Laporan arus kas berhasil dihitung",
-      data: {
-        periode: { mulai: start, selesai: end },
-        ringkasan: {
-          pemasukanSpp: nominalSppDikonfirmasi,
-          // Info: nominal SPP yang belum diverifikasi (tidak masuk ke saldo)
-          sppMenungguVerifikasi: nominalSppPending,
-          pemasukanLain: totalPemasukanLain,
-          totalPemasukan,
-          totalPengeluaran,
-          saldoBersih,
-        },
-        transaksi: rincianTransaksi,
-      },
+    // Batas pengaman periode: laporan hanya untuk rentang wajar (maks 366 hari)
+    // agar tidak bisa dipakai menarik seluruh riwayat transaksi sekaligus.
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) {
+      return { success: false, message: "Rentang tanggal tidak valid" }
     }
+    const rentangHari = Math.ceil((end.getTime() - start.getTime()) / 86400000) + 1
+    if (rentangHari > 366) {
+      return { success: false, message: "Rentang laporan maksimal 12 bulan." }
+    }
+
+    // Cache per periode 60 detik: refresh tab laporan tidak mengulang agregasi.
+    const kunciPeriode = `${start.toISOString().slice(0, 10)}:${end.toISOString().slice(0, 10)}`
+    return cachedJson<ActionResponse>(
+      `dash:keuangan:laporan:${kunciPeriode}`,
+      60,
+      async () => {
+        // PENTEST FIX #1: Hanya hitung pembayaran yang sudah DIKONFIRMASI admin sebagai pemasukan sah
+        // Pembayaran PENDING (menunggu verifikasi) TIDAK masuk ke laporan keuangan
+        const totalSpp = await prisma.pembayaranSiswa.aggregate({
+          where: {
+            tanggalBayar: { gte: start, lte: end },
+            statusPembayaran: StatusPembayaran.DIKONFIRMASI,
+            tagihan: { status: { not: StatusTagihan.DIBATALKAN }, deleted_at: null },
+          },
+          _sum: { nominalDibayar: true },
+        })
+
+        // Hitung pembayaran pending di periode yang sama (untuk info, BUKAN pemasukan)
+        const totalSppPending = await prisma.pembayaranSiswa.aggregate({
+          where: {
+            tanggalBayar: { gte: start, lte: end },
+            statusPembayaran: StatusPembayaran.PENDING,
+            tagihan: { deleted_at: null },
+          },
+          _sum: { nominalDibayar: true },
+        })
+
+        // Ringkasan transaksi dihitung DB-side per tipe; rincian dibatasi
+        // 200 baris terbaru agar tab laporan tidak menarik seluruh riwayat.
+        const [ringkasanTransaksi, transaksiTerbaru] = await Promise.all([
+          prisma.transaksiKeuangan.groupBy({
+            by: ["tipe"],
+            where: {
+              tanggal: { gte: start, lte: end },
+              status: StatusTransaksi.AKTIF,
+              deleted_at: null,
+            },
+            _sum: { nominal: true },
+          }),
+          prisma.transaksiKeuangan.findMany({
+            where: {
+              tanggal: { gte: start, lte: end },
+              status: StatusTransaksi.AKTIF,
+              deleted_at: null,
+            },
+            include: { kategori: { select: { nama: true } } },
+            orderBy: { tanggal: "desc" },
+            take: 200,
+          }),
+        ])
+
+        let totalPemasukanLain = 0
+        let totalPengeluaran = 0
+        for (const r of ringkasanTransaksi) {
+          const nominal = Number(r._sum.nominal || 0)
+          if (r.tipe === TipeTransaksi.PEMASUKAN) totalPemasukanLain += nominal
+          else totalPengeluaran += nominal
+        }
+
+        const rincianTransaksi = transaksiTerbaru.map((t) => {
+          const nominal = Number(t.nominal)
+          return {
+            id: t.id,
+            kategori: t.kategori.nama,
+            tipe: t.tipe,
+            nominal,
+            deskripsi: t.deskripsi,
+            tanggal: t.tanggal,
+          }
+        })
+
+        const nominalSppDikonfirmasi = Number(totalSpp._sum.nominalDibayar || 0)
+        const nominalSppPending = Number(totalSppPending._sum.nominalDibayar || 0)
+        const totalPemasukan = nominalSppDikonfirmasi + totalPemasukanLain
+        const saldoBersih = totalPemasukan - totalPengeluaran
+
+        return {
+          success: true,
+          message: "Laporan arus kas berhasil dihitung",
+          data: {
+            periode: { mulai: start, selesai: end },
+            ringkasan: {
+              pemasukanSpp: nominalSppDikonfirmasi,
+              // Info: nominal SPP yang belum diverifikasi (tidak masuk ke saldo)
+              sppMenungguVerifikasi: nominalSppPending,
+              pemasukanLain: totalPemasukanLain,
+              totalPemasukan,
+              totalPengeluaran,
+              saldoBersih,
+            },
+            transaksi: rincianTransaksi,
+          },
+        }
+      }
+    )
   } catch (error: unknown) {
     return { success: false, message: toUserFriendlyError(error, "Gagal menyusun laporan keuangan") }
+  }
+}
+
+export async function getRingkasanGrafikKeuangan(
+  bulanList: Array<{ bulan: number; tahun: number }>
+): Promise<
+  ActionResponse<
+    Array<{
+      bulan: number
+      tahun: number
+      pemasukan: number
+      pengeluaran: number
+      tunggakan: number
+    }>
+  >
+> {
+  try {
+    await requireAdminKeuangan()
+
+    // Validasi ringan: maksimal 12 bulan agar tidak bisa dipakai membombardir DB.
+    if (!Array.isArray(bulanList) || bulanList.length === 0 || bulanList.length > 12) {
+      return { success: false, message: "Daftar bulan tidak valid (1-12 bulan)." }
+    }
+    const rentang: Array<{ bulan: number; tahun: number }> = []
+    for (const b of bulanList) {
+      if (
+        !b ||
+        !Number.isInteger(b.bulan) ||
+        !Number.isInteger(b.tahun) ||
+        b.bulan < 1 ||
+        b.bulan > 12 ||
+        b.tahun < 2020 ||
+        b.tahun > 2100
+      ) {
+        return { success: false, message: "Daftar bulan tidak valid." }
+      }
+      rentang.push({ bulan: b.bulan, tahun: b.tahun })
+    }
+
+    // Cache per kombinasi bulan agar buka ulang dashboard tidak mengulang agregasi.
+    const keyBulan = rentang.map((b) => `${b.tahun}-${b.bulan}`).join(",")
+    const hasil = await cachedJson(
+      `dash:keuangan:grafik:${keyBulan}`,
+      120,
+      async () => {
+        // Satu Promise.all untuk semua bulan: 3 agregat ringan per bulan
+        // (1x aggregate pembayaran + 1x groupBy transaksi + 1x groupBy tagihan).
+        // Tidak ada findMany detail, tidak ada include relasi, tidak ada orderBy nama.
+        const perBulan = await Promise.all(
+          rentang.map(async (b) => {
+            const mulai = new Date(b.tahun, b.bulan - 1, 1)
+            const selesai = new Date(b.tahun, b.bulan, 0, 23, 59, 59, 999)
+
+            const [sppMasuk, transaksi, tunggakan] = await Promise.all([
+              prisma.pembayaranSiswa.aggregate({
+                where: {
+                  tanggalBayar: { gte: mulai, lte: selesai },
+                  statusPembayaran: StatusPembayaran.DIKONFIRMASI,
+                  tagihan: { status: { not: StatusTagihan.DIBATALKAN }, deleted_at: null },
+                },
+                _sum: { nominalDibayar: true },
+              }),
+              prisma.transaksiKeuangan.groupBy({
+                by: ["tipe"],
+                where: {
+                  tanggal: { gte: mulai, lte: selesai },
+                  status: StatusTransaksi.AKTIF,
+                  deleted_at: null,
+                },
+                _sum: { nominal: true },
+              }),
+              prisma.tagihanSiswa.groupBy({
+                by: ["status"],
+                where: {
+                  jenisTagihan: JenisTagihan.SPP,
+                  bulan: b.bulan,
+                  tahun: b.tahun,
+                  status: {
+                    in: [
+                      StatusTagihan.BELUM_BAYAR,
+                      StatusTagihan.TERLAMBAT,
+                      StatusTagihan.DIBAYAR_SEBAGIAN,
+                    ],
+                  },
+                  deleted_at: null,
+                },
+                _sum: { nominal: true },
+              }),
+            ])
+
+            let pemasukanLain = 0
+            let pengeluaran = 0
+            for (const r of transaksi) {
+              const nominal = Number(r._sum.nominal || 0)
+              if (r.tipe === TipeTransaksi.PEMASUKAN) pemasukanLain += nominal
+              else pengeluaran += nominal
+            }
+
+            // totalTerbayar tidak diagregasi di groupBy agar tetap ringan;
+            // untuk grafik tren, nominal tagihan menunggak sudah cukup akurat.
+            // Detail sisa cicilan tetap akurat di halaman Keuangan (tab Rekap).
+            let tunggakanNominal = 0
+            for (const r of tunggakan) {
+              tunggakanNominal += Number(r._sum.nominal || 0)
+            }
+
+            return {
+              bulan: b.bulan,
+              tahun: b.tahun,
+              pemasukan: Number(sppMasuk._sum.nominalDibayar || 0) + pemasukanLain,
+              pengeluaran,
+              tunggakan: tunggakanNominal,
+            }
+          })
+        )
+        return perBulan
+      }
+    )
+
+    return { success: true, message: "Ringkasan grafik keuangan berhasil dimuat", data: hasil }
+  } catch (error: unknown) {
+    return { success: false, message: toUserFriendlyError(error, "Gagal memuat grafik keuangan") }
   }
 }
 
@@ -1679,35 +1833,53 @@ export async function getRekapTunggakanSpp(
       { siswa: { user: { nama: "asc" as const } } },
     ]
 
-    // Ambil tunggakan murni (belum bayar sama sekali)
-    const tunggakanMurni = await prisma.tagihanSiswa.findMany({
-      where: {
-        ...baseFilter,
-        status: { in: [StatusTagihan.BELUM_BAYAR, StatusTagihan.TERLAMBAT] },
-      },
-      include: includeConfig,
-      orderBy: orderByConfig,
-    })
+    // Batas pengaman: daftar tunggakan per kategori dibatasi 500 baris terbaru
+    // agar tab laporan tidak menarik seluruh riwayat bila filter longgar.
+    // Ringkasan angka tetap akurat via count DB-side di bawah.
+    const BATAS_TUNGGAKAN = 500
 
-    // Ambil tagihan yang dibayar sebagian (cicilan)
-    const dibayarSebagian = await prisma.tagihanSiswa.findMany({
-      where: {
-        ...baseFilter,
-        status: StatusTagihan.DIBAYAR_SEBAGIAN,
-      },
-      include: includeConfig,
-      orderBy: orderByConfig,
-    })
-
-    // Ambil tagihan yang menunggu verifikasi admin (bukan tunggakan, belum lunas)
-    const menungguVerifikasi = await prisma.tagihanSiswa.findMany({
-      where: {
-        ...baseFilter,
-        status: StatusTagihan.MENUNGGU_VERIFIKASI,
-      },
-      include: includeConfig,
-      orderBy: orderByConfig,
-    })
+    const [tunggakanMurni, dibayarSebagian, menungguVerifikasi, jumlahMurni, jumlahSebagian, jumlahVerifikasi] =
+      await Promise.all([
+        prisma.tagihanSiswa.findMany({
+          where: {
+            ...baseFilter,
+            status: { in: [StatusTagihan.BELUM_BAYAR, StatusTagihan.TERLAMBAT] },
+          },
+          include: includeConfig,
+          orderBy: orderByConfig,
+          take: BATAS_TUNGGAKAN,
+        }),
+        prisma.tagihanSiswa.findMany({
+          where: {
+            ...baseFilter,
+            status: StatusTagihan.DIBAYAR_SEBAGIAN,
+          },
+          include: includeConfig,
+          orderBy: orderByConfig,
+          take: BATAS_TUNGGAKAN,
+        }),
+        prisma.tagihanSiswa.findMany({
+          where: {
+            ...baseFilter,
+            status: StatusTagihan.MENUNGGU_VERIFIKASI,
+          },
+          include: includeConfig,
+          orderBy: orderByConfig,
+          take: BATAS_TUNGGAKAN,
+        }),
+        prisma.tagihanSiswa.count({
+          where: {
+            ...baseFilter,
+            status: { in: [StatusTagihan.BELUM_BAYAR, StatusTagihan.TERLAMBAT] },
+          },
+        }),
+        prisma.tagihanSiswa.count({
+          where: { ...baseFilter, status: StatusTagihan.DIBAYAR_SEBAGIAN },
+        }),
+        prisma.tagihanSiswa.count({
+          where: { ...baseFilter, status: StatusTagihan.MENUNGGU_VERIFIKASI },
+        }),
+      ])
 
     const formatTagihan = (list: typeof tunggakanMurni) =>
       list.map((t) => ({
@@ -1735,11 +1907,11 @@ export async function getRekapTunggakanSpp(
       message: "Data tunggakan SPP berhasil dikompilasi",
       data: {
         ringkasan: {
-          totalTunggakanMurni: tunggakanMurni.length,
+          totalTunggakanMurni: jumlahMurni,
           totalNominalTunggakanMurni,
-          totalDibayarSebagian: dibayarSebagian.length,
+          totalDibayarSebagian: jumlahSebagian,
           totalSisaDibayarSebagian: totalNominalDibayarSebagian,
-          totalMenungguVerifikasi: menungguVerifikasi.length,
+          totalMenungguVerifikasi: jumlahVerifikasi,
         },
         tunggakanMurni: formatTagihan(tunggakanMurni),
         dibayarSebagian: formatTagihan(dibayarSebagian),

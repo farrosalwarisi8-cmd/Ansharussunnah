@@ -28,8 +28,7 @@ import { StatCard } from "@/components/ui/stat-card"
 import { GroupedBarChart, type BarChartDatum } from "@/components/ui/bar-chart"
 import { DashboardHeader } from "../dashboard-header"
 import { getRangkumanKeuanganHome, type RangkumanKeuangan } from "@/actions/dashboard"
-import { getLaporanKeuangan, getRekapTunggakanSpp } from "@/actions/akuntansi"
-import type { ActionResponse } from "@/types"
+import { getRingkasanGrafikKeuangan } from "@/actions/akuntansi"
 
 function formatRupiah(nilai: number): string {
   return `Rp ${nilai.toLocaleString("id-ID")}`
@@ -42,17 +41,6 @@ function formatRupiahRingkas(nilai: number): string {
     notation: "compact",
     maximumFractionDigits: 1,
   }).format(nilai)}`
-}
-
-type LaporanBulanan = {
-  ringkasan: { totalPemasukan: number; totalPengeluaran: number }
-}
-
-type RekapTunggakanBulanan = {
-  ringkasan: {
-    totalNominalTunggakanMurni: number
-    totalSisaDibayarSebagian: number
-  }
 }
 
 interface DataGrafik {
@@ -126,69 +114,51 @@ export function KeuanganDashboardHome() {
     }
   }, [])
 
-  // Grafik arus kas & tunggakan — 6 bulan terakhir, diambil sekali saat
-  // halaman dibuka. Semua pemanggilan hanya-read dan berjalan paralel.
+  // Grafik arus kas & tunggakan — 6 bulan terakhir, SATU panggilan agregat
+  // ringan (3 agregat DB per bulan di server, tanpa rincian transaksi).
+  // Sebelumnya 6 bulan x 2 action (= 12 request berisi findMany detail);
+  // sekarang 1 request berisi angka ringkas.
   React.useEffect(() => {
     let mounted = true
 
     async function fetchGrafik() {
       const bulan = daftarBulanTerkini()
-      const hasil = await Promise.allSettled(
-        bulan.map(async (b) => {
-          const mulai = new Date(b.tahun, b.bulan - 1, 1)
-          const selesai = new Date(b.tahun, b.bulan, 0)
-          const [laporan, tunggakan] = await Promise.all([
-            getLaporanKeuangan({
-              tanggalMulai: mulai.toISOString(),
-              tanggalSelesai: selesai.toISOString(),
-            }) as Promise<ActionResponse<LaporanBulanan>>,
-            getRekapTunggakanSpp(undefined, b.bulan, b.tahun) as Promise<
-              ActionResponse<RekapTunggakanBulanan>
-            >,
-          ])
-          return { b, laporan, tunggakan }
-        })
-      )
+      try {
+        const result = await getRingkasanGrafikKeuangan(
+          bulan.map((b) => ({ bulan: b.bulan, tahun: b.tahun }))
+        )
+        if (!mounted) return
+        if (!result.success || !result.data) {
+          setGrafikError("Grafik tidak dapat dimuat. Ringkasan angka di atas tetap akurat.")
+          setGrafikLoading(false)
+          return
+        }
 
-      if (!mounted) return
+        const perBulan = new Map(
+          result.data.map((r) => [`${r.tahun}-${r.bulan}`, r])
+        )
+        const kas: BarChartDatum[] = []
+        const tunggakan: BarChartDatum[] = []
+        for (const b of bulan) {
+          const r = perBulan.get(`${b.tahun}-${b.bulan}`)
+          kas.push({
+            label: b.label,
+            values: [Number(r?.pemasukan || 0), Number(r?.pengeluaran || 0)],
+          })
+          tunggakan.push({
+            label: b.label,
+            values: [Number(r?.tunggakan || 0)],
+          })
+        }
 
-      const gagal = hasil.some(
-        (h) => h.status === "rejected" ||
-          (h.status === "fulfilled" &&
-            (!h.value.laporan.success || !h.value.tunggakan.success))
-      )
-
-      if (gagal) {
-        setGrafikError("Grafik tidak dapat dimuat. Ringkasan angka di atas tetap akurat.")
-        setGrafikLoading(false)
-        return
+        setGrafik({ kas, tunggakan })
+      } catch {
+        if (mounted) {
+          setGrafikError("Grafik tidak dapat dimuat. Ringkasan angka di atas tetap akurat.")
+        }
+      } finally {
+        if (mounted) setGrafikLoading(false)
       }
-
-      const kas: BarChartDatum[] = []
-      const tunggakan: BarChartDatum[] = []
-
-      hasil.forEach((h) => {
-        if (h.status !== "fulfilled") return
-        const { b, laporan, tunggakan: rekap } = h.value
-        kas.push({
-          label: b.label,
-          values: [
-            Number(laporan.data?.ringkasan.totalPemasukan || 0),
-            Number(laporan.data?.ringkasan.totalPengeluaran || 0),
-          ],
-        })
-        const ringkasan = rekap.data?.ringkasan
-        tunggakan.push({
-          label: b.label,
-          values: [
-            Number(ringkasan?.totalNominalTunggakanMurni || 0) +
-              Number(ringkasan?.totalSisaDibayarSebagian || 0),
-          ],
-        })
-      })
-
-      setGrafik({ kas, tunggakan })
-      setGrafikLoading(false)
     }
 
     fetchGrafik()

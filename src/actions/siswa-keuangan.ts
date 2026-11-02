@@ -4,6 +4,7 @@
 
 import prisma from "@/lib/prisma"
 import { requireRole } from "@/lib/auth"
+import { cachedJson } from "@/lib/cache"
 import type { ActionResponse } from "@/types"
 import { Role } from "@prisma/client"
 
@@ -38,45 +39,61 @@ export async function getDaftarSiswaKeuangan(params?: {
     const jenjangId = params?.jenjangId
     const kelasId = params?.kelasId
 
-    const siswaList = await prisma.siswa.findMany({
-      where: {
-        ...(kelasId ? { kelasId } : {}),
-        ...(jenjangId && !kelasId
-          ? { kelas: { jenjangId } }
-          : {}),
-        user: { aktif: true },
-        deleted_at: null,
-      },
-      include: {
-        user: { select: { id: true, nama: true, email: true, aktif: true } },
-        kelas: {
-          select: {
-            nama: true,
-            jenjang: { select: { nama: true } },
+    // Cache per filter 60 detik agar pindah tab tidak mengulang query besar.
+    // Tanpa filter (semua siswa) tetap dibatasi 1000 baris: pemilih siswa
+    // hanya butuh pencarian cepat, bukan seluruh database sekaligus.
+    // Ini read-only: tidak ada data akun yang berubah.
+    const kunciFilter = kelasId
+      ? `kelas:${kelasId}`
+      : jenjangId
+        ? `jenjang:${jenjangId}`
+        : "semua"
+    return cachedJson<ActionResponse<SiswaReadOnlyListItem[]>>(
+      `dash:keuangan:siswa:${kunciFilter}`,
+      60,
+      async () => {
+        const siswaList = await prisma.siswa.findMany({
+          where: {
+            ...(kelasId ? { kelasId } : {}),
+            ...(jenjangId && !kelasId
+              ? { kelas: { jenjangId } }
+              : {}),
+            user: { aktif: true },
+            deleted_at: null,
           },
-        },
-      },
-      orderBy: [{ kelas: { jenjang: { urutan: "asc" } } }, { kelas: { nama: "asc" } }, { user: { nama: "asc" } }],
-    })
+          include: {
+            user: { select: { id: true, nama: true, email: true, aktif: true } },
+            kelas: {
+              select: {
+                nama: true,
+                jenjang: { select: { nama: true } },
+              },
+            },
+          },
+          orderBy: [{ kelas: { jenjang: { urutan: "asc" } } }, { kelas: { nama: "asc" } }, { user: { nama: "asc" } }],
+          take: 1000,
+        })
 
-    const formatted: SiswaReadOnlyListItem[] = siswaList.map((s) => ({
-      id: s.id,
-      userId: s.user.id,
-      nama: s.user.nama,
-      email: s.user.email,
-      nisn: s.nisn,
-      nis: s.nis,
-      jenisKelamin: s.jenisKelamin,
-      kelasNama: s.kelas?.nama || "—",
-      jenjangNama: s.kelas?.jenjang?.nama || "—",
-      aktif: s.user.aktif,
-    }))
+        const formatted: SiswaReadOnlyListItem[] = siswaList.map((s) => ({
+          id: s.id,
+          userId: s.user.id,
+          nama: s.user.nama,
+          email: s.user.email,
+          nisn: s.nisn,
+          nis: s.nis,
+          jenisKelamin: s.jenisKelamin,
+          kelasNama: s.kelas?.nama || "—",
+          jenjangNama: s.kelas?.jenjang?.nama || "—",
+          aktif: s.user.aktif,
+        }))
 
-    return {
-      success: true,
-      message: `Daftar siswa berhasil dimuat (${formatted.length} siswa)`,
-      data: formatted,
-    }
+        return {
+          success: true,
+          message: `Daftar siswa berhasil dimuat (${formatted.length} siswa)`,
+          data: formatted,
+        }
+      }
+    )
   } catch (error: unknown) {
     return {
       success: false,

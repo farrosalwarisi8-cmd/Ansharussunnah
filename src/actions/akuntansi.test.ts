@@ -8,26 +8,32 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 
 const {
   mockRequireRole,
+  mockPembayaranSiswaAggregate,
   mockPembayaranSiswaFindMany,
   mockPembayaranSiswaCount,
   mockSiswaFindMany,
   mockTagihanSiswaFindMany,
   mockTagihanSiswaFindUnique,
+  mockTagihanSiswaGroupBy,
   mockTagihanSiswaUpdate,
   mockTagihanSiswaUpdateMany,
   mockTransaksiKeuanganFindMany,
   mockTransaksiKeuanganCount,
+  mockTransaksiKeuanganGroupBy,
 } = vi.hoisted(() => ({
   mockRequireRole: vi.fn(),
+  mockPembayaranSiswaAggregate: vi.fn(),
   mockPembayaranSiswaFindMany: vi.fn(),
   mockPembayaranSiswaCount: vi.fn(),
   mockSiswaFindMany: vi.fn(),
   mockTagihanSiswaFindMany: vi.fn(),
   mockTagihanSiswaFindUnique: vi.fn(),
+  mockTagihanSiswaGroupBy: vi.fn(),
   mockTagihanSiswaUpdate: vi.fn(),
   mockTagihanSiswaUpdateMany: vi.fn().mockResolvedValue({ count: 1 }),
   mockTransaksiKeuanganFindMany: vi.fn(),
   mockTransaksiKeuanganCount: vi.fn(),
+  mockTransaksiKeuanganGroupBy: vi.fn(),
 }))
 
 vi.mock("@/lib/auth", () => ({
@@ -38,6 +44,7 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/prisma", () => ({
   default: {
     pembayaranSiswa: {
+      aggregate: mockPembayaranSiswaAggregate,
       findMany: mockPembayaranSiswaFindMany,
       count: mockPembayaranSiswaCount,
     },
@@ -47,14 +54,25 @@ vi.mock("@/lib/prisma", () => ({
     tagihanSiswa: {
       findMany: mockTagihanSiswaFindMany,
       findUnique: mockTagihanSiswaFindUnique,
+      groupBy: mockTagihanSiswaGroupBy,
       update: mockTagihanSiswaUpdate,
       updateMany: mockTagihanSiswaUpdateMany,
     },
     transaksiKeuangan: {
       findMany: mockTransaksiKeuanganFindMany,
       count: mockTransaksiKeuanganCount,
+      groupBy: mockTransaksiKeuanganGroupBy,
     },
   },
+}))
+
+// Grafik dashboard harus hermetik: tanpa Redis sungguhan, jalankan fetcher langsung.
+vi.mock("@/lib/cache", () => ({
+  cachedJson: async (
+    _key: string,
+    _ttl: number,
+    fetcher: () => Promise<unknown>
+  ) => fetcher(),
 }))
 
 vi.mock("@/lib/guru-auth", () => ({
@@ -90,6 +108,7 @@ import {
   getDaftarTransaksiKeuangan,
   getRekapSppPerKelas,
   getRekapSppPerJenjang,
+  getRingkasanGrafikKeuangan,
 } from "@/actions/akuntansi"
 import { AppError } from "@/lib/prisma-error"
 
@@ -860,5 +879,68 @@ describe("getDaftarTransaksiKeuangan", () => {
 
     expect(result.success).toBe(false)
     expect(mockTransaksiKeuanganFindMany).not.toHaveBeenCalled()
+  })
+})
+
+// ========================================================
+// getRingkasanGrafikKeuangan — agregat ringan untuk dashboard
+// ========================================================
+
+describe("getRingkasanGrafikKeuangan", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("menghitung pemasukan, pengeluaran, dan tunggakan per bulan hanya dengan agregat", async () => {
+    setupAdminAuth()
+    mockPembayaranSiswaAggregate.mockResolvedValue({ _sum: { nominalDibayar: "500000" } })
+    mockTransaksiKeuanganGroupBy.mockResolvedValue([
+      { tipe: "PEMASUKAN", _sum: { nominal: "200000" } },
+      { tipe: "PENGELUARAN", _sum: { nominal: "100000" } },
+    ])
+    mockTagihanSiswaGroupBy.mockResolvedValue([
+      { status: "BELUM_BAYAR", _sum: { nominal: "300000" } },
+    ])
+
+    const result = await getRingkasanGrafikKeuangan([{ bulan: 3, tahun: 2026 }])
+
+    expect(result.success).toBe(true)
+    expect(result.data).toHaveLength(1)
+    expect(result.data![0]).toMatchObject({
+      bulan: 3,
+      tahun: 2026,
+      pemasukan: 700000,
+      pengeluaran: 100000,
+      tunggakan: 300000,
+    })
+    // Tidak boleh ada findMany detail: grafik hanya butuh angka agregat.
+    expect(mockPembayaranSiswaFindMany).not.toHaveBeenCalled()
+    expect(mockTagihanSiswaFindMany).not.toHaveBeenCalled()
+    expect(mockTransaksiKeuanganFindMany).not.toHaveBeenCalled()
+  })
+
+  it("menolak daftar bulan kosong atau lebih dari 12 tanpa query database", async () => {
+    setupAdminAuth()
+
+    const kosong = await getRingkasanGrafikKeuangan([])
+    expect(kosong.success).toBe(false)
+
+    const terlaluBanyak = await getRingkasanGrafikKeuangan(
+      Array.from({ length: 13 }, (_, i) => ({ bulan: (i % 12) + 1, tahun: 2026 }))
+    )
+    expect(terlaluBanyak.success).toBe(false)
+
+    expect(mockPembayaranSiswaAggregate).not.toHaveBeenCalled()
+    expect(mockTransaksiKeuanganGroupBy).not.toHaveBeenCalled()
+    expect(mockTagihanSiswaGroupBy).not.toHaveBeenCalled()
+  })
+
+  it("menolak non-admin tanpa query database", async () => {
+    setupNonAdminAuth()
+
+    const result = await getRingkasanGrafikKeuangan([{ bulan: 3, tahun: 2026 }])
+
+    expect(result.success).toBe(false)
+    expect(mockPembayaranSiswaAggregate).not.toHaveBeenCalled()
   })
 })

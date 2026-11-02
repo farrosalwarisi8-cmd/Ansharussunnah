@@ -38,6 +38,7 @@ import {
 } from "@/lib/validations/pendaftaran";
 import { salinDokumenPendaftaranKeSiswa } from "@/lib/salin-dokumen-pendaftaran";
 import { BERKAS_BUCKET } from "@/lib/berkas-siswa-service";
+import { cachedJson } from "@/lib/cache";
 import { toUserFriendlyError, AppError } from "@/lib/prisma-error";
 import { normalizePagination } from "@/lib/pagination";
 import type { ActionResponse, PendaftaranWithRelations } from "@/types";
@@ -153,50 +154,62 @@ export async function getPendaftaranRincianStatus(): Promise<
   try {
     await requireGuruAdmin();
 
-    // Satu groupBy menghasilkan jumlah per status sekaligus.
-    const perStatus = await prisma.pendaftaran.groupBy({
-      by: ["status"],
-      _count: { _all: true },
-      where: { deleted_at: null },
-    });
+    // Cache global 60 detik: angkanya sama untuk semua admin dan dibaca
+    // bersamaan dengan getRangkumanAdminHome di dashboard admin.
+    return cachedJson<
+      ActionResponse<{
+        menungguPembayaran: number;
+        menungguVerifikasi: number;
+        diterima: number;
+        ditolak: number;
+        berkasBelumLengkap: number;
+      }>
+    >("dash:admin:pendaftar-rincian", 60, async () => {
+      // Satu groupBy menghasilkan jumlah per status sekaligus.
+      const perStatus = await prisma.pendaftaran.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+        where: { deleted_at: null },
+      });
 
-    const jumlah = (status: StatusPendaftaran): number =>
-      perStatus.find((r) => r.status === status)?._count._all ?? 0;
+      const jumlah = (status: StatusPendaftaran): number =>
+        perStatus.find((r) => r.status === status)?._count._all ?? 0;
 
-    // Berkas belum lengkap dihitung DB-side: pendaftar yang sedang menunggu
-    // (belum diproses) dengan salah satu berkas utama kosong. Dulu dihitung
-    // client dari 100 baris pertama — sekarang akurat tanpa batas baris.
-    const berkasBelumLengkap = await prisma.pendaftaran.count({
-      where: {
-        deleted_at: null,
-        status: {
-          in: [
-            StatusPendaftaran.MENUNGGU_PEMBAYARAN,
-            StatusPendaftaran.MENUNGGU_VERIFIKASI,
+      // Berkas belum lengkap dihitung DB-side: pendaftar yang sedang menunggu
+      // (belum diproses) dengan salah satu berkas utama kosong. Dulu dihitung
+      // client dari 100 baris pertama — sekarang akurat tanpa batas baris.
+      const berkasBelumLengkap = await prisma.pendaftaran.count({
+        where: {
+          deleted_at: null,
+          status: {
+            in: [
+              StatusPendaftaran.MENUNGGU_PEMBAYARAN,
+              StatusPendaftaran.MENUNGGU_VERIFIKASI,
+            ],
+          },
+          OR: [
+            { dokKartuKeluarga: null },
+            { dokKartuKeluarga: "" },
+            { dokAkteLahir: null },
+            { dokAkteLahir: "" },
+            { dokFoto: null },
+            { dokFoto: "" },
           ],
         },
-        OR: [
-          { dokKartuKeluarga: null },
-          { dokKartuKeluarga: "" },
-          { dokAkteLahir: null },
-          { dokAkteLahir: "" },
-          { dokFoto: null },
-          { dokFoto: "" },
-        ],
-      },
-    });
+      });
 
-    return {
-      success: true,
-      message: "Rincian pendaftar berhasil diambil",
-      data: {
-        menungguPembayaran: jumlah(StatusPendaftaran.MENUNGGU_PEMBAYARAN),
-        menungguVerifikasi: jumlah(StatusPendaftaran.MENUNGGU_VERIFIKASI),
-        diterima: jumlah(StatusPendaftaran.DITERIMA),
-        ditolak: jumlah(StatusPendaftaran.DITOLAK),
-        berkasBelumLengkap,
-      },
-    };
+      return {
+        success: true,
+        message: "Rincian pendaftar berhasil diambil",
+        data: {
+          menungguPembayaran: jumlah(StatusPendaftaran.MENUNGGU_PEMBAYARAN),
+          menungguVerifikasi: jumlah(StatusPendaftaran.MENUNGGU_VERIFIKASI),
+          diterima: jumlah(StatusPendaftaran.DITERIMA),
+          ditolak: jumlah(StatusPendaftaran.DITOLAK),
+          berkasBelumLengkap,
+        },
+      };
+    });
   } catch (error: unknown) {
     console.error("Error getPendaftaranRincianStatus:", error);
     return {

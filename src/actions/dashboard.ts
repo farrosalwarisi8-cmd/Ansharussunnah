@@ -18,6 +18,11 @@ import {
 } from "@prisma/client"
 import type { ActionResponse } from "@/types"
 import { toUserFriendlyError } from "@/lib/prisma-error"
+import { cachedJson } from "@/lib/cache"
+
+// TTL cache rangkuman dashboard (detik). Disengaja singkat:
+// angka boleh basi <1 menit, tapi DB tidak dihantam setiap buka halaman.
+// Tidak ada data akun yang berubah — hanya hasil baca agregat.
 
 // ========================================================
 // TIPE DATA RANGKUMAN (dipakai komponen role-home)
@@ -346,6 +351,36 @@ export async function getRangkumanGuruHome(): Promise<
     const user = await requireRole([Role.GURU, Role.SUPER_ADMIN, Role.ADMIN_AKADEMIK])
     const isAdmin = isAcademicAdminRole(user.role) || user.isAdmin
 
+    // Guard profil dulu (tidak di-cache): guru non-admin tanpa profil
+    // selalu error deterministik, tidak perlu menyentuh cache/DB.
+    if (!isAdmin && !user.guru?.id) {
+      return { success: false, message: "Forbidden: Profil guru tidak ditemukan" }
+    }
+
+    // Cache per guru/admin 60 detik. Tanpa Redis (env kosong/down),
+    // cachedJson fail-open langsung ke fetcher — perilaku lama tetap jalan.
+    // Error DB ikut ter-cache maksimal 60 detik; angka basi <1 menit
+    // dapat diterima untuk rangkuman, bukan data transaksional.
+    const cacheKey = isAdmin
+      ? `dash:guru:admin:${user.id}`
+      : `dash:guru:${user.guru?.id ?? user.id}`
+    return cachedJson<ActionResponse<RangkumanGuru>>(cacheKey, 60, () =>
+      hitungRangkumanGuru(user, isAdmin)
+    )
+  } catch (error: unknown) {
+    console.error("Error getRangkumanGuruHome:", error)
+    return {
+      success: false,
+      message: toUserFriendlyError(error, "Gagal memuat rangkuman dashboard guru. Silakan coba lagi atau hubungi admin."),
+    }
+  }
+}
+
+async function hitungRangkumanGuru(
+  user: { id: string; role: Role; isAdmin: boolean; guru?: { id: string } | null },
+  isAdmin: boolean
+): Promise<ActionResponse<RangkumanGuru>> {
+  try {
     const whereKelas: {
       aktif: boolean
       OR?: Array<{ waliKelasId: string } | { guruMengajar: { some: { guruId: string } } }>
@@ -478,16 +513,22 @@ export async function getRangkumanSiswaHome(): Promise<
         message: "Anda belum terdaftar di kelas aktif. Hubungi admin sekolah.",
       }
     }
-    const data = await hitungRangkumanSiswa(
-      user.siswa.id,
-      user.siswa.kelasId,
-      user.siswa.jenisKelamin
+    const siswaId = user.siswa.id
+    const kelasId = user.siswa.kelasId
+    const jenisKelamin = user.siswa.jenisKelamin
+    // Cache per siswa 45 detik: angka yang sama untuk user yang sama.
+    return cachedJson<ActionResponse<RangkumanSiswa>>(
+      `dash:siswa:${siswaId}`,
+      45,
+      async () => {
+        const data = await hitungRangkumanSiswa(siswaId, kelasId, jenisKelamin)
+        return {
+          success: true,
+          message: "Rangkuman dashboard siswa berhasil dimuat",
+          data,
+        }
+      }
     )
-    return {
-      success: true,
-      message: "Rangkuman dashboard siswa berhasil dimuat",
-      data,
-    }
   } catch (error: unknown) {
     console.error("Error getRangkumanSiswaHome:", error)
     return {
@@ -529,16 +570,25 @@ export async function getRangkumanOrangTuaHome(
       }
     }
 
-    const data = await hitungRangkumanSiswa(
-      siswaId,
-      kelasSiswa.kelasId,
-      kelasSiswa.jenisKelamin
+    // Guard relasi sudah lolos di atas; rangkuman per anak di-cache 45 detik.
+    // Kunci memakai id ortu + id anak agar ortu dengan 2+ anak tidak tertukar.
+    const ortuId = user.orangTua.id
+    return cachedJson<ActionResponse<RangkumanSiswa>>(
+      `dash:ortu:${ortuId}:${siswaId}`,
+      45,
+      async () => {
+        const data = await hitungRangkumanSiswa(
+          siswaId,
+          (kelasSiswa.kelasId as string),
+          kelasSiswa.jenisKelamin
+        )
+        return {
+          success: true,
+          message: "Rangkuman dashboard orang tua berhasil dimuat",
+          data,
+        }
+      }
     )
-    return {
-      success: true,
-      message: "Rangkuman dashboard orang tua berhasil dimuat",
-      data,
-    }
   } catch (error: unknown) {
     console.error("Error getRangkumanOrangTuaHome:", error)
     return {
@@ -558,12 +608,14 @@ export async function getRangkumanAdminHome(): Promise<
   try {
     await requireRole([Role.SUPER_ADMIN, Role.ADMIN_AKADEMIK])
 
-    const [
-      jumlahSantri,
-      jumlahGuru,
-      jumlahKelas,
-      jumlahMapel,
-      pendaftarMenunggu,
+    // Cache global 60 detik: angkanya sama untuk semua admin.
+    return cachedJson<ActionResponse<RangkumanAdmin>>("dash:admin:global", 60, async () => {
+      const [
+        jumlahSantri,
+        jumlahGuru,
+        jumlahKelas,
+        jumlahMapel,
+        pendaftarMenunggu,
       ujianPerluDinilai,
       tugasPerluDinilai,
       tagihanBelumBayar,
@@ -632,6 +684,7 @@ export async function getRangkumanAdminHome(): Promise<
         daftarUjian: daftarUjian.map(infoUjianFrom),
       },
     }
+    })
   } catch (error: unknown) {
     console.error("Error getRangkumanAdminHome:", error)
     return {
@@ -655,98 +708,112 @@ export async function getRangkumanKeuanganHome(): Promise<
     const bulan = now.getMonth() + 1
     const tahun = now.getFullYear()
 
-    const [
-      pembayaranSppBulanIni,
-      tagihanSppBulanIni,
-      tagihanMenunggak,
-      pembayaranPending,
-      rekapTransaksi,
-    ] = await Promise.all([
-      prisma.pembayaranSiswa.findMany({
-        where: {
-          statusPembayaran: StatusPembayaran.DIKONFIRMASI,
-          tagihan: {
-            jenisTagihan: JenisTagihan.SPP,
-            bulan,
-            tahun,
-            deleted_at: null,
-          },
-        },
-        select: {
-          nominalDibayar: true,
-          tagihan: { select: { siswaId: true } },
-        },
-      }),
-      prisma.tagihanSiswa.findMany({
-        where: {
-          jenisTagihan: JenisTagihan.SPP,
-          bulan,
-          tahun,
-          status: { not: StatusTagihan.DIBATALKAN },
-          deleted_at: null,
-        },
-        select: { siswaId: true },
-      }),
-      prisma.tagihanSiswa.findMany({
-        where: {
-          jenisTagihan: JenisTagihan.SPP,
-          status: {
-            in: [
-              StatusTagihan.BELUM_BAYAR,
-              StatusTagihan.TERLAMBAT,
-              StatusTagihan.DIBAYAR_SEBAGIAN,
-            ],
-          },
-          deleted_at: null,
-        },
-        select: { nominal: true, totalTerbayar: true, siswaId: true },
-      }),
-      prisma.pembayaranSiswa.count({
-        where: { statusPembayaran: StatusPembayaran.PENDING },
-      }),
-      prisma.transaksiKeuangan.groupBy({
-        by: ["tipe"],
-        where: { status: StatusTransaksi.AKTIF },
-        _sum: { nominal: true },
-      }),
-    ])
+    // Cache per bulan berjalan: sama untuk semua admin keuangan.
+    return cachedJson<ActionResponse<RangkumanKeuangan>>(
+      `dash:keuangan:${tahun}-${bulan}`,
+      60,
+      async () => {
+        const [
+          pembayaranSppBulanIni,
+          tagihanSppBulanIni,
+          tagihanMenunggak,
+          pembayaranPending,
+          rekapTransaksi,
+        ] = await Promise.all([
+          // Hanya kolom yang dipakai dashboard (nominal + siswaId),
+          // bukan seluruh baris pembayaran.
+          prisma.pembayaranSiswa.findMany({
+            where: {
+              statusPembayaran: StatusPembayaran.DIKONFIRMASI,
+              tagihan: {
+                jenisTagihan: JenisTagihan.SPP,
+                bulan,
+                tahun,
+                deleted_at: null,
+              },
+            },
+            select: {
+              nominalDibayar: true,
+              tagihan: { select: { siswaId: true } },
+            },
+            // Batas pengaman: 1 bulan normalnya ratusan baris; take 5000
+            // mencegah ledakan memori bila data anomali.
+            take: 5000,
+          }),
+          prisma.tagihanSiswa.findMany({
+            where: {
+              jenisTagihan: JenisTagihan.SPP,
+              bulan,
+              tahun,
+              status: { not: StatusTagihan.DIBATALKAN },
+              deleted_at: null,
+            },
+            select: { siswaId: true },
+            take: 5000,
+          }),
+          prisma.tagihanSiswa.findMany({
+            where: {
+              jenisTagihan: JenisTagihan.SPP,
+              status: {
+                in: [
+                  StatusTagihan.BELUM_BAYAR,
+                  StatusTagihan.TERLAMBAT,
+                  StatusTagihan.DIBAYAR_SEBAGIAN,
+                ],
+              },
+              deleted_at: null,
+            },
+            select: { nominal: true, totalTerbayar: true, siswaId: true },
+            take: 5000,
+          }),
+          prisma.pembayaranSiswa.count({
+            where: { statusPembayaran: StatusPembayaran.PENDING },
+          }),
+          prisma.transaksiKeuangan.groupBy({
+            by: ["tipe"],
+            where: { status: StatusTransaksi.AKTIF },
+            _sum: { nominal: true },
+          }),
+        ])
 
-    const santriSudahBayar = new Set(
-      pembayaranSppBulanIni.map((p) => p.tagihan.siswaId)
-    ).size
-    const santriDitagihBulanIni = new Set(
-      tagihanSppBulanIni.map((t) => t.siswaId)
-    ).size
+        const santriSudahBayar = new Set(
+          pembayaranSppBulanIni.map((p) => p.tagihan.siswaId)
+        ).size
+        const santriDitagihBulanIni = new Set(
+          tagihanSppBulanIni.map((t) => t.siswaId)
+        ).size
 
-    const totalTunggakan = tagihanMenunggak.reduce(
-      (acc, t) => acc + Math.max(0, Number(t.nominal) - Number(t.totalTerbayar || 0)),
-      0
-    )
-    const santriMenunggak = new Set(
-      tagihanMenunggak.map((t) => t.siswaId)
-    ).size
-
-    const saldoKas = rekapTransaksi.reduce((acc, r) => {
-      const nominal = Number(r._sum.nominal || 0)
-      return r.tipe === TipeTransaksi.PEMASUKAN ? acc + nominal : acc - nominal
-    }, 0)
-
-    return {
-      success: true,
-      message: "Rangkuman dashboard keuangan berhasil dimuat",
-      data: {
-        penerimaanBulanIni: pembayaranSppBulanIni.reduce(
-          (acc, p) => acc + Number(p.nominalDibayar),
+        const totalTunggakan = tagihanMenunggak.reduce(
+          (acc, t) => acc + Math.max(0, Number(t.nominal) - Number(t.totalTerbayar || 0)),
           0
-        ),
-        santriSudahBayar,
-        santriDitagihBulanIni,
-        totalTunggakan,
-        santriMenunggak,
-        pembayaranPending,
-        saldoKas,
-      },
-    }
+        )
+        const santriMenunggak = new Set(
+          tagihanMenunggak.map((t) => t.siswaId)
+        ).size
+
+        const saldoKas = rekapTransaksi.reduce((acc, r) => {
+          const nominal = Number(r._sum.nominal || 0)
+          return r.tipe === TipeTransaksi.PEMASUKAN ? acc + nominal : acc - nominal
+        }, 0)
+
+        return {
+          success: true,
+          message: "Rangkuman dashboard keuangan berhasil dimuat",
+          data: {
+            penerimaanBulanIni: pembayaranSppBulanIni.reduce(
+              (acc, p) => acc + Number(p.nominalDibayar),
+              0
+            ),
+            santriSudahBayar,
+            santriDitagihBulanIni,
+            totalTunggakan,
+            santriMenunggak,
+            pembayaranPending,
+            saldoKas,
+          },
+        }
+      }
+    )
   } catch (error: unknown) {
     console.error("Error getRangkumanKeuanganHome:", error)
     return {
