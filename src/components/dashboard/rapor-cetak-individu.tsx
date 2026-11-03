@@ -53,6 +53,21 @@ export interface RaporCetakData {
   ekstra?: Array<{ nama: string; nilai?: string | null }>
   peringkat?: number | null
   totalSiswa?: number
+  waliKelasNama?: string | null
+  kepalaNama?: string | null
+}
+
+function formatTanggalID(tanggal?: string | null): string {
+  if (!tanggal) return ""
+  try {
+    return new Date(tanggal).toLocaleDateString("id-ID", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    })
+  } catch {
+    return ""
+  }
 }
 
 const sel = {
@@ -313,21 +328,22 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
 
         <div style={sel.ttdWrap}>
           <div style={{ textAlign: "center" }}>
-            <p>&nbsp;</p>
-            <p>&nbsp;</p>
-            <p>&nbsp;</p>
-            <p>&nbsp;</p>
+            <p>Diberikan Di : Ngawi</p>
+            <p>Tanggal : {formatTanggalID(data.tanggalRapor)}</p>
+            <p style={{ marginTop: "8px" }}>Orang Tua / Wali</p>
+            <p style={{ marginTop: "56px" }}>( ............................ )</p>
           </div>
           <div style={{ textAlign: "center" }}>
             <p>&nbsp;</p>
             <p>&nbsp;</p>
-            <p>&nbsp;</p>
-            <p>&nbsp;</p>
+            <p style={{ marginTop: "8px" }}>Wali Kelas</p>
+            <p style={{ marginTop: "56px" }}>( {data.waliKelasNama || "............................"} )</p>
           </div>
         </div>
         <div style={{ textAlign: "center", marginTop: "10px" }}>
-          <p>&nbsp;</p>
-          <p>&nbsp;</p>
+          <p>Mengesahkan,</p>
+          <p>Kepala Ma&apos;had Anshorussunnah Al Islamy</p>
+          <p style={{ marginTop: "56px" }}>( {data.kepalaNama || "Ustadz Zainul Arifin"} )</p>
         </div>
       </div>
     </div>,
