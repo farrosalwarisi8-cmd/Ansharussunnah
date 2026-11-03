@@ -58,7 +58,7 @@ export interface RaporCetakData {
 }
 
 function formatTanggalID(tanggal?: string | null): string {
-  if (!tanggal) return "-"
+  if (!tanggal) return ""
   try {
     return new Date(tanggal).toLocaleDateString("id-ID", {
       day: "numeric",
@@ -66,7 +66,7 @@ function formatTanggalID(tanggal?: string | null): string {
       year: "numeric",
     })
   } catch {
-    return "-"
+    return ""
   }
 }
 
@@ -214,9 +214,9 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
 
         <div style={sel.identitas}>
           <div>Nama&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: <strong>{data.nama}</strong></div>
-          <div>Semester&nbsp;: <strong>{data.semester || "-"}</strong></div>
-          <div>Kelas&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: <strong>{data.kelas}</strong></div>
-          <div>Tahun Ajaran: <strong>{data.tahunAjaran || "-"}</strong></div>
+          <div>Semester&nbsp;: <strong>{data.semester || ""}</strong></div>
+          <div>Kelas&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: <strong>{data.kelas || ""}</strong></div>
+          <div>Tahun Ajaran: <strong>{data.tahunAjaran || ""}</strong></div>
         </div>
 
         <table style={sel.tabel}>
@@ -324,7 +324,7 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
 
         <p style={{ marginTop: "10px" }}>
           Peringkat Kelas Ke : <strong>{data.peringkat ?? ""}</strong>
-          {data.totalSiswa ? ` Dari ${data.totalSiswa} Siswa` : " Dari .... Siswa"}
+          {data.totalSiswa ? ` Dari ${data.totalSiswa} Siswa` : ""}
         </p>
 
         <div style={sel.ttdWrap}>
@@ -348,7 +348,7 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
         </div>
 
         <p style={{ marginTop: "8px", fontSize: "10px", color: "#333" }}>
-          Predikat otomatis: A 90-100, B 80-89, C 70-79, D 60-69, E di bawah 60.
+          
         </p>
       </div>
     </div>,
