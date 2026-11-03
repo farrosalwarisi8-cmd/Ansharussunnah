@@ -47,6 +47,9 @@ async function cetakRapor() {
   document.body.classList.add("print-mode")
   // Tunggu logo selesai dimuat agar pratinjau cetak tidak polos.
   await tungguLogoCetak()
+  // Beri jeda satu frame agar browser menerapkan display print-only
+  // sebelum dialog cetak dibuka (mencegah pratinjau kosong).
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
   window.addEventListener("afterprint", cleanupPrintMode, { once: true })
   window.print()
   window.setTimeout(cleanupPrintMode, 5000)
@@ -135,13 +138,15 @@ export function SiswaOrangTuaRaporView({
 
   // Tombol header "Cetak / Download PDF" memicu event global ini agar yang
   // tercetak template rapor, bukan tampilan layar.
+
+
   React.useEffect(() => {
     const handler = () => {
-      if (raporData) cetakRapor()
+      void cetakRapor()
     }
     window.addEventListener("rapor:cetak", handler)
     return () => window.removeEventListener("rapor:cetak", handler)
-  }, [raporData])
+  }, [])
 
   // Fetch available periods
   React.useEffect(() => {
@@ -279,11 +284,25 @@ export function SiswaOrangTuaRaporView({
       )}
 
       {!fetchingRapor && !error && raporData && (
-        <>
-          <DigitalRaporCard raporData={raporData} />
-          <RaporCetakIndividu data={keRaporCetak(raporData)} />
-        </>
+        <DigitalRaporCard raporData={raporData} />
       )}
+
+      {/* Template cetak selalu di-render agar tombol Cetak tidak menghasilkan
+          halaman kosong: bila rapor gagal dimuat, kirim identitas + daftar
+          mapel kosong sehingga kop, tabel, dan tanda tangan tetap tampil. */}
+      <RaporCetakIndividu
+        data={
+          raporData
+            ? keRaporCetak(raporData)
+            : {
+                nama: selectedChild?.nama || "Santri",
+                kelas: "-",
+                semester: periodeAktif ? labelSemester(periodeAktif) : "-",
+                tahunAjaran: periodeAktif?.tahunAjaran || "-",
+                nilai: [],
+              }
+        }
+      />
     </div>
   )
 }
@@ -291,7 +310,21 @@ export function SiswaOrangTuaRaporView({
 /* ========================================================================= */
 /* DIGITAL RAPOR FORMAL COMPONENT (REAL DATA)                                */
 /* ========================================================================= */
+function useCetakRapor() {
+  const [mencetak, setMencetak] = React.useState(false)
+  const tanganiCetak = React.useCallback(async () => {
+    setMencetak(true)
+    try {
+      await cetakRapor()
+    } finally {
+      setMencetak(false)
+    }
+  }, [])
+  return { mencetak, tanganiCetak }
+}
+
 function DigitalRaporCard({ raporData }: { raporData: RaporData }) {
+  const { mencetak, tanganiCetak } = useCetakRapor()
   const studentName = raporData.identitas.nama || raporData.identitas.namaSiswa || "Santri"
 
   const rerata =
@@ -349,11 +382,12 @@ function DigitalRaporCard({ raporData }: { raporData: RaporData }) {
 
         <Button
           type="button"
-          onClick={cetakRapor}
+          onClick={() => void tanganiCetak()}
+          disabled={mencetak}
           className="w-full sm:w-auto rounded-xl min-h-[48px] text-sm font-bold"
         >
           <Printer className="h-4 w-4 mr-2" />
-          Cetak Rapor
+          {mencetak ? "Menyiapkan Cetakan..." : "Cetak Rapor"}
         </Button>
 
         {/* Daftar nilai sederhana */}

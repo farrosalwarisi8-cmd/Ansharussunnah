@@ -101,6 +101,9 @@ async function cetakRapor() {
   document.body.classList.add("print-mode")
   // Tunggu logo selesai dimuat agar pratinjau cetak tidak polos.
   await tungguLogoCetak()
+  // Beri jeda satu frame agar browser menerapkan display print-only
+  // sebelum dialog cetak dibuka (mencegah pratinjau kosong).
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
   window.addEventListener("afterprint", cleanupPrintMode, { once: true })
   window.print()
   window.setTimeout(cleanupPrintMode, 5000)
