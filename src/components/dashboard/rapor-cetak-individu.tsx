@@ -11,6 +11,7 @@
 "use client"
 
 import * as React from "react"
+import { createPortal } from "react-dom"
 import Image from "next/image"
 import { angkaKeTerbilang } from "@/lib/terbilang"
 
@@ -148,7 +149,12 @@ const sel = {
 }
 
 export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
-  if (!data) return null
+  const [diBody, setDiBody] = React.useState(false)
+  React.useEffect(() => {
+    setDiBody(true)
+    return () => setDiBody(false)
+  }, [])
+  if (!data || !diBody) return null
 
   // Mode fleksibel: isi tabel mengikuti daftar mapel dari web apa adanya.
   // Kop di atas dan tanda tangan di bawah tetap baku seperti rapor kertas.
@@ -180,7 +186,9 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
   const formatHuruf = (angka: number | null) =>
     angka === null ? "" : angkaKeTerbilang(angka)
 
-  return (
+  // Portal ke body agar tidak ikut disembunyikan oleh .screen-app
+  // (display:none pada ancestor membuat seluruh isi tidak tercetak).
+  return createPortal(
     <div className="print-only">
       <div style={sel.page}>
         <div style={sel.kopWrap}>
@@ -342,6 +350,7 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
           Predikat otomatis: A 90-100, B 80-89, C 70-79, D 60-69, E di bawah 60.
         </p>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

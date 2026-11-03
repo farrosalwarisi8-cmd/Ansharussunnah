@@ -330,11 +330,27 @@
     margin: 12mm 12mm;
   }
 
+  html, body {
+    background: #fff !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
   body.print-mode {
     background: #fff !important;
   }
 
   body.print-mode .screen-app {
+    display: none !important;
+    visibility: hidden !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+  }
+
+  body.print-mode header,
+  body.print-mode aside,
+  body.print-mode nav {
     display: none !important;
   }
 
@@ -349,6 +365,24 @@
 
   body.print-mode .print-only {
     display: block !important;
+    visibility: visible !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.print-mode .print-only * {
+    visibility: visible !important;
+  }
+
+  body.print-mode .print-only img {
+    display: block !important;
+    max-width: 100% !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   main {
