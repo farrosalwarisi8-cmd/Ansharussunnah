@@ -115,6 +115,16 @@ export function SiswaOrangTuaRaporView({
   const [fetchingRapor, setFetchingRapor] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
+  // Tombol header "Cetak / Download PDF" memicu event global ini agar yang
+  // tercetak template rapor, bukan tampilan layar.
+  React.useEffect(() => {
+    const handler = () => {
+      if (raporData) cetakRapor()
+    }
+    window.addEventListener("rapor:cetak", handler)
+    return () => window.removeEventListener("rapor:cetak", handler)
+  }, [raporData])
+
   // Fetch available periods
   React.useEffect(() => {
     async function fetchPeriodes() {

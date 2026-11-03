@@ -23,6 +23,12 @@ export default function RaporPage() {
   const isTeacher = user.role === Role.GURU || user.role === Role.SUPER_ADMIN || user.role === Role.ADMIN_AKADEMIK
   const isParent = user.role === Role.ORANG_TUA
 
+  const cetakTemplate = React.useCallback(() => {
+    // Pemicu global agar view yang sedang tampil menjalankan cetakan
+    // template rapornya (bukan cetak tampilan layar yang kosong).
+    window.dispatchEvent(new CustomEvent("rapor:cetak"))
+  }, [])
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
       <DashboardHeader
@@ -35,7 +41,7 @@ export default function RaporPage() {
         action={
           <Button
             type="button"
-            onClick={() => window.print()}
+            onClick={cetakTemplate}
             variant="outline"
             className="rounded-xl min-h-[44px] text-xs font-bold"
           >

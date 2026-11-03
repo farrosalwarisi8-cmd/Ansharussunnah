@@ -188,6 +188,32 @@ export function GuruRaporView() {
     cetakRapor()
   }, [cetakData])
 
+  // Tombol header memakai event global. Untuk guru, cetak santri yang sedang
+  // dipilih di form catatan; bila belum ada rekap, cetak tetap jalan dengan
+  // data catatan yang ada (nilai kosong = template kosong siap diisi manual).
+  React.useEffect(() => {
+    const handler = () => {
+      if (cetakData) {
+        cetakRapor()
+        return
+      }
+      const daftar = rekapData?.rekap ?? []
+      const target =
+        daftar.find((r) => r.siswaId === selectedStudentId) || daftar[0]
+      if (target && rekapData) {
+        setCetakData(
+          keRaporCetakDariRekap(
+            target,
+            rekapData.periode,
+            kelasList.find((k) => k.kelasId === kelasId)?.namaKelas || ""
+          )
+        )
+      }
+    }
+    window.addEventListener("rapor:cetak", handler)
+    return () => window.removeEventListener("rapor:cetak", handler)
+  }, [cetakData, rekapData, selectedStudentId, kelasList, kelasId])
+
   const detailSetters = React.useMemo(
     () => ({ setCatatan, setRanking, setKedisiplinan, setKemandirian, setTingkahLaku, setPrestasi }),
     []
