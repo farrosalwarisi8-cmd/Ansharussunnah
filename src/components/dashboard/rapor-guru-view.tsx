@@ -79,8 +79,9 @@ type RekapData = {
   }>
 }
 
-function cleanupPrintMode() {
+function cleanupPrintMode(judulAsli?: string) {
   document.body.classList.remove("print-mode")
+  if (typeof judulAsli === "string") document.title = judulAsli
 }
 
 async function tungguLogoCetak() {
@@ -97,16 +98,21 @@ async function tungguLogoCetak() {
   ])
 }
 
-async function cetakRapor() {
+async function cetakRapor(namaDokumen?: string) {
+  const judulAsli = document.title
+  // Judul dokumen yang bersih agar header cetak browser tidak menampilkan
+  // judul tab LMS. Header/footer bawaan browser (tanggal + nama file) hanya
+  // bisa dimatikan dari pengaturan browser (Headers and footers off).
+  if (namaDokumen) document.title = namaDokumen
   document.body.classList.add("print-mode")
   // Tunggu logo selesai dimuat agar pratinjau cetak tidak polos.
   await tungguLogoCetak()
   // Beri jeda satu frame agar browser menerapkan display print-only
   // sebelum dialog cetak dibuka (mencegah pratinjau kosong).
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-  window.addEventListener("afterprint", cleanupPrintMode, { once: true })
+  window.addEventListener("afterprint", () => cleanupPrintMode(judulAsli), { once: true })
   window.print()
-  window.setTimeout(cleanupPrintMode, 5000)
+  window.setTimeout(() => cleanupPrintMode(judulAsli), 5000)
 }
 
 function keRaporCetakDariRekap(
@@ -205,7 +211,7 @@ export function GuruRaporView() {
 
   React.useEffect(() => {
     if (!cetakData) return
-    cetakRapor()
+    void cetakRapor(`Rapor-${cetakData.nama.replace(/\s+/g, "-")}`)
   }, [cetakData])
 
   // Tombol header memakai event global. Untuk guru, cetak santri yang sedang
@@ -214,7 +220,7 @@ export function GuruRaporView() {
   React.useEffect(() => {
     const handler = () => {
       if (cetakData) {
-        cetakRapor()
+        void cetakRapor(`Rapor-${cetakData.nama.replace(/\s+/g, "-")}`)
         return
       }
       const daftar = rekapData?.rekap ?? []

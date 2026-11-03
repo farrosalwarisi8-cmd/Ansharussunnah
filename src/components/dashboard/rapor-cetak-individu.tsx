@@ -12,7 +12,6 @@
 
 import * as React from "react"
 import { createPortal } from "react-dom"
-import Image from "next/image"
 import { angkaKeTerbilang } from "@/lib/terbilang"
 
 export interface NilaiCetakMapel {
@@ -192,12 +191,14 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
     <div className="print-only">
       <div style={sel.page}>
         <div style={sel.kopWrap}>
-          <Image
+          {/* img biasa agar logo pasti ikut tercetak; next/image menunda render */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
             src="/anshorussunnah-logo.webp"
-            alt="Logo"
+            alt="Logo Anshorussunnah"
             width={58}
             height={58}
-            style={{ objectFit: "contain" }}
+            style={{ objectFit: "contain", display: "block" }}
           />
           <div style={{ textAlign: "center", flex: 1 }}>
             <p style={sel.kopJudul}>Laporan Penilaian Hasil Belajar</p>
