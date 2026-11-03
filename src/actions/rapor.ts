@@ -982,7 +982,7 @@ export async function getRaporSiswa(
     const raporBulan = bulan ?? 0
     // Hitung nilai, kehadiran & baca catatan rapor SECARA PARALEL —
     // sebelumnya 3 query berurutan (≈3×latency), sekarang max dari 3.
-    const [nilaiPerMapel, kehadiran, catatanRapor] = await Promise.all([
+    const [nilaiPerMapel, kehadiran, catatanRapor, mapelKelas] = await Promise.all([
       hitungNilaiPerMapel(siswaId, periodeAjaranId, raporBulan),
       hitungKehadiran(siswaId, periodeAjaranId, raporBulan),
       prisma.catatanRapor.findUnique({
@@ -994,7 +994,21 @@ export async function getRaporSiswa(
           },
         },
       }),
+      prisma.mataPelajaran.findMany({
+        where: { aktif: true, mapelKelas: { some: { kelasId: siswa.kelas.id } } },
+        select: { nama: true },
+        orderBy: { nama: "asc" },
+      }),
     ])
+
+    const mapelFallback =
+      mapelKelas.length > 0
+        ? mapelKelas
+        : await prisma.mataPelajaran.findMany({
+            where: { aktif: true },
+            select: { nama: true },
+            orderBy: { nama: "asc" },
+          })
 
     const rataKeseluruhan =
       nilaiPerMapel.length > 0
@@ -1028,6 +1042,9 @@ export async function getRaporSiswa(
         bulan: raporBulan,
         jenisRapor: labelJenisRapor(raporBulan),
         // Samakan bentuk dengan rekap kelas: sediakan nilaiAkhir resmi untuk cetakan.
+        // Daftar mapel kelas disertakan agar template cetak tidak polos saat
+        // nilai kosong: baris mapel tetap tampil dengan kolom nilai kosong.
+        daftarMapel: mapelFallback.map((m) => m.nama),
         nilaiPerMapel: nilaiPerMapel.map((m) => ({
           ...m,
           nilaiAkhir: m.nilaiAkhirMapelAdj ?? m.nilaiAkhirMapel ?? m.nilaiGabungan,
@@ -1120,7 +1137,7 @@ export async function getRaporAnak(
 
     const raporBulan = bulan ?? 0
     // Hitung nilai, kehadiran & baca catatan rapor SECARA PARALEL.
-    const [nilaiPerMapel, kehadiran, catatanRapor] = await Promise.all([
+    const [nilaiPerMapel, kehadiran, catatanRapor, mapelKelas] = await Promise.all([
       hitungNilaiPerMapel(siswaId, periodeAjaranId, raporBulan),
       hitungKehadiran(siswaId, periodeAjaranId, raporBulan),
       prisma.catatanRapor.findUnique({
@@ -1132,7 +1149,21 @@ export async function getRaporAnak(
           },
         },
       }),
+      prisma.mataPelajaran.findMany({
+        where: { aktif: true, mapelKelas: { some: { kelasId: siswa.kelas.id } } },
+        select: { nama: true },
+        orderBy: { nama: "asc" },
+      }),
     ])
+
+    const mapelFallback =
+      mapelKelas.length > 0
+        ? mapelKelas
+        : await prisma.mataPelajaran.findMany({
+            where: { aktif: true },
+            select: { nama: true },
+            orderBy: { nama: "asc" },
+          })
 
     const rataKeseluruhan =
       nilaiPerMapel.length > 0
@@ -1165,6 +1196,7 @@ export async function getRaporAnak(
         },
         bulan: raporBulan,
         jenisRapor: labelJenisRapor(raporBulan),
+        daftarMapel: mapelFallback.map((m) => m.nama),
         nilaiPerMapel: nilaiPerMapel.map((m) => ({
           ...m,
           nilaiAkhir: m.nilaiAkhirMapelAdj ?? m.nilaiAkhirMapel ?? m.nilaiGabungan,

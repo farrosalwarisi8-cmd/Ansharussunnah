@@ -29,6 +29,7 @@ export interface RaporCetakData {
   periodeNama?: string
   tanggalRapor?: string | null
   nilai: NilaiCetakMapel[]
+  daftarMapel?: string[]
   rataKelasPerMapel?: Record<string, number>
   jumlahTotal?: number
   kehadiran?: {
@@ -151,7 +152,22 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
 
   // Mode fleksibel: isi tabel mengikuti daftar mapel dari web apa adanya.
   // Kop di atas dan tanda tangan di bawah tetap baku seperti rapor kertas.
-  const barisNilai = [...data.nilai].sort((a, b) =>
+  // Bila nilai kosong, pakai daftarMapel dari server agar baris mapel tetap
+  // tampil dan kolom nilai dikosongkan (tidak polosan).
+  const nilaiGabung = data.daftarMapel?.length
+    ? [
+        ...data.nilai,
+        ...data.daftarMapel
+          .filter(
+            (nama) =>
+              !data.nilai.some(
+                (m) => m.mataPelajaran.toLowerCase() === nama.toLowerCase()
+              )
+          )
+          .map((mataPelajaran) => ({ mataPelajaran, angka: null })),
+      ]
+    : data.nilai
+  const barisNilai = [...nilaiGabung].sort((a, b) =>
     a.mataPelajaran.localeCompare(b.mataPelajaran, "id-ID")
   )
   const adaAngka = barisNilai.some((m) => m.angka !== null)

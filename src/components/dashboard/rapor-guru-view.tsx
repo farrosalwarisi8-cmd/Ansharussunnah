@@ -83,8 +83,24 @@ function cleanupPrintMode() {
   document.body.classList.remove("print-mode")
 }
 
-function cetakRapor() {
+async function tungguLogoCetak() {
+  const root = document.querySelector(".print-only")
+  const logo = root?.querySelector<HTMLImageElement>("img")
+  if (!logo) return
+  if (logo.complete && logo.naturalWidth > 0) return
+  await Promise.race([
+    new Promise<void>((resolve) => {
+      logo.addEventListener("load", () => resolve(), { once: true })
+      logo.addEventListener("error", () => resolve(), { once: true })
+    }),
+    new Promise<void>((resolve) => setTimeout(() => resolve(), 4000)),
+  ])
+}
+
+async function cetakRapor() {
   document.body.classList.add("print-mode")
+  // Tunggu logo selesai dimuat agar pratinjau cetak tidak polos.
+  await tungguLogoCetak()
   window.addEventListener("afterprint", cleanupPrintMode, { once: true })
   window.print()
   window.setTimeout(cleanupPrintMode, 5000)
@@ -111,6 +127,7 @@ function keRaporCetakDariRekap(
         angka: angka === null || angka === undefined ? null : Math.round(Number(angka)),
       }
     }),
+    daftarMapel: rekap.nilaiMapel.map((m) => m.mataPelajaran),
     kehadiran: {
       total: 0,
       hadir: rekap.totalHadir ?? 0,
