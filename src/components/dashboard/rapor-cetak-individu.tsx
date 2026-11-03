@@ -53,21 +53,6 @@ export interface RaporCetakData {
   ekstra?: Array<{ nama: string; nilai?: string | null }>
   peringkat?: number | null
   totalSiswa?: number
-  waliKelasNama?: string | null
-  kepalaNama?: string | null
-}
-
-function formatTanggalID(tanggal?: string | null): string {
-  if (!tanggal) return ""
-  try {
-    return new Date(tanggal).toLocaleDateString("id-ID", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    })
-  } catch {
-    return ""
-  }
 }
 
 const sel = {
@@ -324,32 +309,26 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
 
         <p style={{ marginTop: "10px" }}>
           Peringkat Kelas Ke : <strong>{data.peringkat ?? ""}</strong>
-          {data.totalSiswa ? ` Dari ${data.totalSiswa} Siswa` : ""}
         </p>
 
         <div style={sel.ttdWrap}>
           <div style={{ textAlign: "center" }}>
-            <p>Diberikan Di : Ngawi</p>
-            <p>Tanggal : {formatTanggalID(data.tanggalRapor)}</p>
-            <p style={{ marginTop: "8px" }}>Orang Tua / Wali</p>
-            <p style={{ marginTop: "56px" }}>( ............................ )</p>
+            <p>&nbsp;</p>
+            <p>&nbsp;</p>
+            <p>&nbsp;</p>
+            <p>&nbsp;</p>
           </div>
           <div style={{ textAlign: "center" }}>
             <p>&nbsp;</p>
             <p>&nbsp;</p>
-            <p style={{ marginTop: "8px" }}>Wali Kelas</p>
-            <p style={{ marginTop: "56px" }}>( {data.waliKelasNama || "............................"} )</p>
+            <p>&nbsp;</p>
+            <p>&nbsp;</p>
           </div>
         </div>
         <div style={{ textAlign: "center", marginTop: "10px" }}>
-          <p>Mengesahkan,</p>
-          <p>Kepala Ma&apos;had Anshorussunnah Al Islamy</p>
-          <p style={{ marginTop: "56px" }}>( {data.kepalaNama || "Ustadz Zainul Arifin"} )</p>
+          <p>&nbsp;</p>
+          <p>&nbsp;</p>
         </div>
-
-        <p style={{ marginTop: "8px", fontSize: "10px", color: "#333" }}>
-          
-        </p>
       </div>
     </div>,
     document.body
