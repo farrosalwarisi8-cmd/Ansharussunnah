@@ -1,12 +1,12 @@
 // src/components/dashboard/rapor-cetak-individu.tsx
 //
-// Cetakan rapor perorangan satu santri, meniru rapor kertas foto:
-// kop sekolah, identitas, tabel nilai Angka + Huruf/terbilang + rata-rata
-// kelas, kepribadian, ketidakhadiran, catatan wali, ekstra, dan tanda tangan.
-// Mata pelajaran dinamis dari data web (bukan hardcode), diurutkan abjad.
-// Angka resmi = nilaiAkhirMapelAdj (rata-rata UAS + Harian/MID + pengkatrolan),
-// huruf dan terbilang dihitung otomatis, rata-rata kelas dihitung otomatis
-// dari rekap kelas periode itu.
+// Cetakan rapor perorangan satu santri. Bagian baku hanya kop sekolah di
+// atas dan blok tanda tangan di bawah. Isi tabel nilai fleksibel mengikuti
+// daftar mapel dari web (dinamis, diurutkan abjad), tanpa template 17 mapel.
+// Kalau belum ada nilai, tabel tetap tampil dengan kolom Angka/Huruf/Rata
+// dikosongkan. Angka resmi = nilaiAkhirMapelAdj (rata-rata UAS + Harian/MID
+// + pengkatrolan), huruf dan terbilang dihitung otomatis, rata-rata kelas
+// dihitung otomatis dari rekap kelas periode itu.
 
 "use client"
 
@@ -16,7 +16,7 @@ import { angkaKeTerbilang } from "@/lib/terbilang"
 
 export interface NilaiCetakMapel {
   mataPelajaran: string
-  angka: number
+  angka: number | null
 }
 
 export interface RaporCetakData {
@@ -149,11 +149,20 @@ const sel = {
 export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
   if (!data) return null
 
-  const nilaiUrut = [...data.nilai].sort((a, b) =>
+  // Mode fleksibel: isi tabel mengikuti daftar mapel dari web apa adanya.
+  // Kop di atas dan tanda tangan di bawah tetap baku seperti rapor kertas.
+  const barisNilai = [...data.nilai].sort((a, b) =>
     a.mataPelajaran.localeCompare(b.mataPelajaran, "id-ID")
   )
-  const jumlah =
-    data.jumlahTotal ?? nilaiUrut.reduce((a, m) => a + Number(m.angka || 0), 0)
+  const adaAngka = barisNilai.some((m) => m.angka !== null)
+  const jumlah = adaAngka
+    ? (data.jumlahTotal ??
+      barisNilai.reduce((a, m) => a + Number(m.angka || 0), 0))
+    : null
+  const formatAngka = (angka: number | null) =>
+    angka === null ? "" : Number(angka).toFixed(0)
+  const formatHuruf = (angka: number | null) =>
+    angka === null ? "" : angkaKeTerbilang(angka)
 
   return (
     <div className="print-only">
@@ -196,23 +205,23 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
             </tr>
           </thead>
           <tbody>
-            {nilaiUrut.map((m, i) => (
+            {barisNilai.map((m, i) => (
               <tr key={`${m.mataPelajaran}-${i}`}>
                 <td style={sel.tdTengah}>{i + 1}</td>
                 <td style={sel.td}>{m.mataPelajaran}</td>
-                <td style={sel.tdTengah}>{Number(m.angka).toFixed(0)}</td>
-                <td style={sel.td}>{angkaKeTerbilang(m.angka)}</td>
+                <td style={sel.tdTengah}>{formatAngka(m.angka)}</td>
+                <td style={sel.td}>{formatHuruf(m.angka)}</td>
                 <td style={sel.tdTengah}>
-                  {data.rataKelasPerMapel?.[m.mataPelajaran] != null
+                  {m.angka !== null && data.rataKelasPerMapel?.[m.mataPelajaran] != null
                     ? Number(data.rataKelasPerMapel[m.mataPelajaran]).toFixed(1)
-                    : "-"}
+                    : ""}
                 </td>
               </tr>
             ))}
             <tr>
               <td style={sel.tdTengah} colSpan={2}><strong>Jumlah</strong></td>
-              <td style={sel.tdTengah}><strong>{jumlah}</strong></td>
-              <td style={sel.td}><strong>{angkaKeTerbilang(Math.round(jumlah))}</strong></td>
+              <td style={sel.tdTengah}><strong>{jumlah ?? ""}</strong></td>
+              <td style={sel.td}><strong>{jumlah === null ? "" : angkaKeTerbilang(Math.round(jumlah))}</strong></td>
               <td style={sel.tdTengah}>-</td>
             </tr>
           </tbody>
@@ -222,19 +231,19 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
         <table style={sel.tabel}>
           <tbody>
             <tr>
-              <td style={{ ...sel.td, width: "32px" }}>1</td>
+              <td style={{ ...sel.tdTengah, width: "32px" }}>1</td>
               <td style={sel.td}>Kelakuan</td>
-              <td style={sel.td}>{data.kepribadian?.kelakuan || data.rataKelasPerMapel ? "" : ""}-</td>
+              <td style={sel.td}>{data.kepribadian?.kelakuan || ""}</td>
             </tr>
             <tr>
               <td style={sel.tdTengah}>2</td>
               <td style={sel.td}>Kerajinan</td>
-              <td style={sel.td}>{data.kepribadian?.kerajinan || "-"}</td>
+              <td style={sel.td}>{data.kepribadian?.kerajinan || ""}</td>
             </tr>
             <tr>
               <td style={sel.tdTengah}>3</td>
               <td style={sel.td}>Kerapian</td>
-              <td style={sel.td}>{data.kepribadian?.kerapian || "-"}</td>
+              <td style={sel.td}>{data.kepribadian?.kerapian || ""}</td>
             </tr>
           </tbody>
         </table>
@@ -243,25 +252,25 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
         <table style={sel.tabel}>
           <tbody>
             <tr>
-              <td style={{ ...sel.td, width: "32px" }}>1</td>
+              <td style={{ ...sel.tdTengah, width: "32px" }}>1</td>
               <td style={sel.td}>Sakit</td>
               <td style={sel.td}>
-                {data.ketidakhadiranKet?.sakit || `${data.kehadiran?.sakit ?? 0} hari`}
+                {data.ketidakhadiranKet?.sakit ?? (data.kehadiran ? `${data.kehadiran.sakit} hari` : "")}
               </td>
             </tr>
             <tr>
               <td style={sel.tdTengah}>2</td>
               <td style={sel.td}>Izin</td>
               <td style={sel.td}>
-                {data.ketidakhadiranKet?.izin || `${data.kehadiran?.izin ?? 0} hari`}
+                {data.ketidakhadiranKet?.izin ?? (data.kehadiran ? `${data.kehadiran.izin} hari` : "")}
               </td>
             </tr>
             <tr>
               <td style={sel.tdTengah}>3</td>
               <td style={sel.td}>Tanpa Keterangan</td>
               <td style={sel.td}>
-                {data.ketidakhadiranKet?.tanpaKeterangan ||
-                  `${data.kehadiran?.alpha ?? 0} hari`}
+                {data.ketidakhadiranKet?.tanpaKeterangan ??
+                  (data.kehadiran ? `${data.kehadiran.alpha} hari` : "")}
               </td>
             </tr>
           </tbody>
@@ -269,25 +278,28 @@ export function RaporCetakIndividu({ data }: { data: RaporCetakData | null }) {
 
         <h3 style={sel.judulBlok}>Catatan Untuk Orang Tua / Wali</h3>
         <div style={{ border: "1px solid #111", minHeight: "64px", padding: "6px" }}>
-          {data.catatanWali || "-"}
+          {data.catatanWali || ""}
         </div>
 
         <h3 style={sel.judulBlok}>Kegiatan Ekstra Kurikuler</h3>
         <table style={sel.tabel}>
           <tbody>
-            {(data.ekstra?.length ? data.ekstra : [{ nama: "-", nilai: "-" }]).map((e, i) => (
-              <tr key={i}>
-                <td style={{ ...sel.tdTengah, width: "32px" }}>{i + 1}</td>
-                <td style={sel.td}>{e.nama}</td>
-                <td style={{ ...sel.tdTengah, width: "120px" }}>{e.nilai || "-"}</td>
-              </tr>
-            ))}
+            {[0, 1, 2].map((i) => {
+              const e = data.ekstra?.[i]
+              return (
+                <tr key={i}>
+                  <td style={{ ...sel.tdTengah, width: "32px" }}>{i + 1}</td>
+                  <td style={sel.td}>{e?.nama || ""}</td>
+                  <td style={{ ...sel.tdTengah, width: "120px" }}>{e?.nilai || ""}</td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
 
         <p style={{ marginTop: "10px" }}>
-          Peringkat Kelas Ke : <strong>{data.peringkat ?? "-"}</strong>
-          {data.totalSiswa ? ` Dari ${data.totalSiswa} Siswa` : " Dari - Siswa"}
+          Peringkat Kelas Ke : <strong>{data.peringkat ?? ""}</strong>
+          {data.totalSiswa ? ` Dari ${data.totalSiswa} Siswa` : " Dari .... Siswa"}
         </p>
 
         <div style={sel.ttdWrap}>

@@ -41,6 +41,17 @@ function labelSemester(periode: { nama: string; semester: string; tahunAjaran: s
   return `Semester ${sem} • ${periode.tahunAjaran}`
 }
 
+function nilaiAkhirAtauKosong(
+  sub: RaporData["nilaiPerMapel"][number]
+): number | null {
+  const mentah =
+    sub.nilaiAkhir === null || sub.nilaiAkhir === undefined
+      ? null
+      : Number(sub.nilaiAkhir)
+  if (mentah === null || Number.isNaN(mentah)) return null
+  return Math.round(mentah)
+}
+
 function keRaporCetak(raporData: RaporData): RaporCetakData {
   const nama = raporData.identitas.nama || raporData.identitas.namaSiswa || "Santri"
   return {
@@ -53,7 +64,7 @@ function keRaporCetak(raporData: RaporData): RaporCetakData {
     tanggalRapor: raporData.periode.tanggalRapor,
     nilai: raporData.nilaiPerMapel.map((m) => ({
       mataPelajaran: m.mataPelajaran,
-      angka: Math.round(Number(m.nilaiAkhir ?? m.nilaiGabungan ?? 0)),
+      angka: nilaiAkhirAtauKosong(m),
     })),
     kehadiran: raporData.kehadiran,
     catatanWali: raporData.catatan,
@@ -259,12 +270,12 @@ function DigitalRaporCard({ raporData }: { raporData: RaporData }) {
     raporData.rataRataKeseluruhanAkhir ?? Number(raporData.rataRataKeseluruhan)
   const rerataTampil = Number(rerata).toFixed(1)
   const nilaiSederhana = raporData.nilaiPerMapel.map((sub) => {
-    const angka = Math.round(Number(sub.nilaiAkhir ?? sub.nilaiGabungan ?? 0))
+    const angka = nilaiAkhirAtauKosong(sub)
     return {
       mataPelajaran: sub.mataPelajaran,
       angka,
-      huruf: angkaKeHuruf(angka),
-      terbilang: angkaKeTerbilang(angka),
+      huruf: angka === null ? "" : angkaKeHuruf(angka),
+      terbilang: angka === null ? "" : angkaKeTerbilang(angka),
     }
   })
 
@@ -336,7 +347,7 @@ function DigitalRaporCard({ raporData }: { raporData: RaporData }) {
                       <span className="block text-[11px] font-normal text-slate-500">{sub.terbilang}</span>
                     </td>
                     <td className="p-3 text-center font-black text-yellow-700 text-lg">
-                      {sub.angka}
+                      {sub.angka ?? ""}
                     </td>
                     <td className="p-3 text-center font-bold text-slate-700">
                       {sub.huruf}

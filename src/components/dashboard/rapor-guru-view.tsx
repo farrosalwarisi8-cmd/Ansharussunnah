@@ -104,10 +104,13 @@ function keRaporCetakDariRekap(
     tahunAjaran: periode?.tahunAjaran,
     periodeNama: periode?.nama,
     tanggalRapor: periode?.tanggalRapor,
-    nilai: rekap.nilaiMapel.map((m) => ({
-      mataPelajaran: m.mataPelajaran,
-      angka: Math.round(Number(m.nilaiAkhirMapelAdj ?? m.nilaiAkhirMapel ?? m.nilaiGabungan ?? 0)),
-    })),
+    nilai: rekap.nilaiMapel.map((m) => {
+      const angka = m.nilaiAkhirMapelAdj ?? m.nilaiAkhirMapel ?? null
+      return {
+        mataPelajaran: m.mataPelajaran,
+        angka: angka === null || angka === undefined ? null : Math.round(Number(angka)),
+      }
+    }),
     kehadiran: {
       total: 0,
       hadir: rekap.totalHadir ?? 0,
