@@ -43,6 +43,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import type { BiayaPPDB } from "@/lib/biaya-ppdb"
 import { totalBiayaPPDB, formatRupiah } from "@/lib/biaya-ppdb"
+import { formatLabelKelas } from "@/lib/format-kelas"
 import {
   Loader2,
   User,
@@ -1597,7 +1598,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
                   <SelectContent>
                     {kelasCocokGender.map((k) => (
                       <SelectItem key={k.id} value={k.id}>
-                        {k.jenjangNama} - {k.nama}
+                        {formatLabelKelas(k.jenjangNama, k.nama)}
                         {k.jenisKelamin === "LAKI_LAKI"
                           ? " (Ikhwan)"
                           : k.jenisKelamin === "PEREMPUAN"

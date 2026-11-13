@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Role } from "@/lib/roles"
+import { formatLabelKelas } from "@/lib/format-kelas"
 
 function ChildSelectorInner() {
   const { user, selectedChild, setSelectedChild } = useDashboard()
@@ -67,7 +68,7 @@ function ChildSelectorInner() {
                     </div>
                     <div className="text-xs text-yellow-600 font-medium flex items-center gap-1">
                       <GraduationCap className="h-3 w-3" />
-                      <span>{selectedChild?.jenjangNama} - {selectedChild?.kelasNama}</span>
+                      <span>{formatLabelKelas(selectedChild?.jenjangNama, selectedChild?.kelasNama)}</span>
                     </div>
                   </div>
                 </div>
@@ -106,7 +107,7 @@ function ChildSelectorInner() {
                           {child.nama}
                         </div>
                         <div className="text-xs text-slate-500">
-                          {child.jenjangNama} • {child.kelasNama}
+                          {formatLabelKelas(child.jenjangNama, child.kelasNama)}
                         </div>
                       </div>
                     </div>
@@ -133,7 +134,7 @@ function ChildSelectorInner() {
                 {selectedChild?.nama}
               </div>
               <div className="text-xs text-yellow-600 font-medium">
-                {selectedChild?.jenjangNama} - {selectedChild?.kelasNama}
+                {formatLabelKelas(selectedChild?.jenjangNama, selectedChild?.kelasNama)}
               </div>
             </div>
           </div>

@@ -23,6 +23,7 @@ import {
   hapusSiswaPermanent,
 } from "@/actions/siswa-manual"
 import { useToast } from "@/hooks/use-toast"
+import { formatLabelKelas } from "@/lib/format-kelas"
 import { DashboardHeader } from "@/components/dashboard/dashboard-header"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -66,7 +67,15 @@ import {
   UserPlus,
   Trash2,
   FileText,
+  MoreHorizontal,
 } from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 
 // ============================================
 // STEP DEFINITIONS
@@ -303,6 +312,81 @@ function CopyButton({ text }: { text: string }) {
 }
 
 // ============================================
+// MENU AKSI PER SISWA (dipakai tabel & kartu)
+// ============================================
+
+function MenuAksiSiswa({
+  nama,
+  labelEdit,
+  punyaOrtu,
+  onEditAkun,
+  onEditData,
+  onResetSiswa,
+  onResetOrtu,
+  onTautkan,
+  onHapus,
+}: {
+  nama: string
+  labelEdit: string
+  punyaOrtu: boolean
+  onEditAkun: () => void
+  onEditData: () => void
+  onResetSiswa: () => void
+  onResetOrtu: () => void
+  onTautkan: () => void
+  onHapus: () => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={`Aksi lain untuk ${nama}`}
+          className="h-8 w-8 shrink-0 rounded-xl p-0"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuItem onSelect={onEditAkun}>
+          <Key className="mr-2 h-4 w-4 shrink-0 text-slate-500" />
+          Ubah Akun Login
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onEditData}>
+          <School className="mr-2 h-4 w-4 shrink-0 text-slate-500" />
+          {labelEdit}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onResetSiswa}>
+          <RotateCcw className="mr-2 h-4 w-4 shrink-0 text-slate-500" />
+          Reset Password Siswa
+        </DropdownMenuItem>
+        {punyaOrtu ? (
+          <DropdownMenuItem onSelect={onResetOrtu}>
+            <RotateCcw className="mr-2 h-4 w-4 shrink-0 text-slate-500" />
+            Reset Password Ortu
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem onSelect={onTautkan}>
+            <UserPlus className="mr-2 h-4 w-4 shrink-0 text-slate-500" />
+            Tautkan Ortu
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onSelect={onHapus}
+          className="text-rose-600 focus:bg-rose-50 focus:text-rose-700"
+        >
+          <Trash2 className="mr-2 h-4 w-4 shrink-0" />
+          Hapus Siswa
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+// ============================================
 // MAIN PAGE COMPONENT
 // ============================================
 
@@ -413,7 +497,10 @@ export default function KelolaSiswaPage() {
         const res = await getDaftarSiswaManual({
           page: targetPage,
           search: debouncedSearch.trim() || undefined,
-          kelasNama: filterKelas !== "ALL" ? filterKelas : undefined,
+          kelasNama:
+            filterKelas === "ALL" ? undefined : filterKelas.split("||")[1],
+          jenjangNama:
+            filterKelas === "ALL" ? undefined : filterKelas.split("||")[0],
           jenisKelamin:
             filterGender === "LAKI_LAKI" || filterGender === "PEREMPUAN"
               ? filterGender
@@ -950,9 +1037,18 @@ export default function KelolaSiswaPage() {
 
   // Nama kelas untuk dropdown filter diambil dari daftar kelas (bukan halaman
   // siswa yang sedang tampil) agar pilihan tidak menyusut saat pagination.
-  const kelasNames = React.useMemo(() => {
-    const names = new Set(availableKelas.map((k) => k.nama).filter(Boolean))
-    return Array.from(names) as string[]
+  // Nilai filter memuat jenjang + nama kelas karena nama kelas yang sama bisa
+  // dipakai beberapa jenjang (MI/MTs/MA sama-sama punya "Kelas 1").
+  const kelasOptions = React.useMemo(() => {
+    const opsi = new Map<string, { value: string; label: string }>()
+    for (const k of availableKelas) {
+      if (!k.nama) continue
+      const value = `${k.jenjangNama}||${k.nama}`
+      if (!opsi.has(value)) {
+        opsi.set(value, { value, label: formatLabelKelas(k.jenjangNama, k.nama) })
+      }
+    }
+    return Array.from(opsi.values())
   }, [availableKelas])
 
   // Empty state yang berbeda bila filter/search aktif — pesan "Belum ada
@@ -981,8 +1077,8 @@ export default function KelolaSiswaPage() {
 
       {/* Filter & Search Bar */}
       <Card className="overflow-hidden">
-        <CardContent className="p-4 flex flex-col sm:flex-row gap-3">
-          <div className="relative flex-1">
+        <CardContent className="p-4 flex flex-col sm:flex-row sm:flex-wrap gap-3">
+          <div className="relative flex-1 sm:min-w-[200px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <Input
               placeholder="Cari nama, email, NISN..."
@@ -992,20 +1088,20 @@ export default function KelolaSiswaPage() {
             />
           </div>
           <Select value={filterKelas} onValueChange={setFilterKelas}>
-            <SelectTrigger className="w-full sm:w-[200px] h-10 rounded-xl text-sm">
+            <SelectTrigger className="w-full sm:w-[280px] h-10 rounded-xl text-sm">
               <SelectValue placeholder="Semua Kelas" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">Semua Kelas</SelectItem>
-              {kelasNames.map((nama) => (
-                <SelectItem key={nama} value={nama}>
-                  {nama}
+              {kelasOptions.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
           <Select value={filterGender} onValueChange={setFilterGender}>
-            <SelectTrigger className="w-full sm:w-[180px] h-10 rounded-xl text-sm">
+            <SelectTrigger className="w-full sm:w-[150px] lg:w-[170px] h-10 rounded-xl text-sm">
               <SelectValue placeholder="Semua Gender" />
             </SelectTrigger>
             <SelectContent>
@@ -1082,31 +1178,33 @@ export default function KelolaSiswaPage() {
           ) : (
             <>
               {/* Desktop Table */}
-              <div className="hidden md:block overflow-x-auto">
+              <div className="hidden xl:block overflow-x-auto">
                 <table className="data-table">
                   <thead className="bg-slate-50 border-b border-slate-200/80 text-xs uppercase font-bold text-slate-600">
                     <tr>
                       <th className="p-4 pl-6">Nama &amp; NIS/NISN</th>
                       <th className="p-4">Kelas</th>
-                      <th className="p-4">Email</th>
+                      <th className="p-4 hidden min-[1440px]:table-cell">Email</th>
                       <th className="p-4">Orang Tua</th>
                       <th className="p-4">Status</th>
-                      <th className="p-4 pr-6 text-right">Aksi</th>
+                      <th className="p-4 pr-6 text-right sticky right-0 z-20 bg-slate-50 shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.12)]">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {siswaList.map((s) => (
-                      <tr key={s.id} className="hover:bg-slate-50/80">
-                        <td className="p-4 pl-6">
-                          <div className="font-bold text-slate-800">
-                            {s.nama}
+                      <tr key={s.id} className="group hover:bg-slate-50/80">
+                        <td className="p-4 pl-6 max-w-[200px]">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-bold text-slate-800 truncate" title={s.nama}>
+                              {s.nama}
+                            </span>
                             {s.jenisKelamin === "LAKI_LAKI" && (
-                              <span className="ml-2 inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-100 text-blue-800 align-middle">
+                              <span className="shrink-0 inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-100 text-blue-800">
                                 Ikhwan
                               </span>
                             )}
                             {s.jenisKelamin === "PEREMPUAN" && (
-                              <span className="ml-2 inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded-full bg-pink-100 text-pink-800 align-middle">
+                              <span className="shrink-0 inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded-full bg-pink-100 text-pink-800">
                                 Akhwat
                               </span>
                             )}
@@ -1120,28 +1218,27 @@ export default function KelolaSiswaPage() {
                         </td>
                         <td className="p-4 text-xs font-semibold text-slate-700">
                           {s.kelasNama ? (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800">
-                              {s.jenjangNama && `${s.jenjangNama} `}
-                              {s.kelasNama}
+                            <span className="inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                              {formatLabelKelas(s.jenjangNama, s.kelasNama)}
                             </span>
                           ) : (
                             <span className="text-slate-400">—</span>
                           )}
                         </td>
-                        <td className="p-4 text-xs">
+                        <td className="p-4 text-xs max-w-[170px] hidden min-[1440px]:table-cell">
                           {s.username && (
-                            <div className="flex items-center gap-1 mb-0.5">
-                              <User className="h-3 w-3 text-slate-400" />
-                              <span className="font-mono font-semibold text-slate-700">{s.username}</span>
+                            <div className="flex items-center gap-1 mb-0.5 min-w-0">
+                              <User className="h-3 w-3 shrink-0 text-slate-400" />
+                              <span className="font-mono font-semibold text-slate-700 truncate">{s.username}</span>
                             </div>
                           )}
-                          <div className={s.username ? "text-slate-400" : "text-slate-600"}>{s.email}</div>
+                          <div className={`${s.username ? "text-slate-400" : "text-slate-600"} truncate`} title={s.email || undefined}>{s.email}</div>
                         </td>
-                        <td className="p-4 text-xs text-slate-600">
+                        <td className="p-4 text-xs text-slate-600 max-w-[160px]">
                           {s.orangTua.length > 0 ? (
-                            <div>
-                              <div className="font-medium">{s.orangTua[0].nama}</div>
-                              <div className="text-slate-400">{s.orangTua[0].email}</div>
+                            <div className="min-w-0">
+                              <div className="font-medium truncate" title={s.orangTua[0].nama}>{s.orangTua[0].nama}</div>
+                              <div className="text-slate-400 truncate" title={s.orangTua[0].email || undefined}>{s.orangTua[0].email}</div>
                             </div>
                           ) : (
                             <span className="text-slate-400">—</span>
@@ -1150,30 +1247,31 @@ export default function KelolaSiswaPage() {
                         <td className="p-4">
                           <StatusBadge status={s.aktif ? "AKTIF" : "NONAKTIF"} />
                         </td>
-                        <td className="p-4 pr-6 text-right">
-                          <div className="flex flex-wrap justify-end gap-1.5">
+                        <td className="p-4 pr-6 sticky right-0 bg-white group-hover:bg-slate-50 shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.08)]">
+                          <div className="flex items-center justify-end gap-1.5">
                             <Button
                               size="sm"
-                              variant="outline"
-                              onClick={() => openEditAkun(s)}
-                              className="rounded-xl text-xs font-semibold"
-                            >
-                              <Key className="h-3 w-3 mr-1" />
-                              Ubah Akun
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => openEditData(s)}
-                              className="rounded-xl text-xs font-semibold"
-                            >
-                              <School className="h-3 w-3 mr-1" />
-                              {s.jenisKelamin && s.kelasNama ? "Edit Data" : "Lengkapi Data"}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
+                              variant="default"
                               onClick={() =>
+                                setBerkasModal({ open: true, siswaId: s.id, nama: s.nama })
+                              }
+                              className="rounded-xl text-xs font-semibold whitespace-nowrap"
+                            >
+                              <FileText className="h-3 w-3 mr-1" />
+                              Berkas
+                            </Button>
+                            <MenuAksiSiswa
+                              nama={s.nama}
+                              labelEdit={
+                                s.jenisKelamin && s.kelasNama
+                                  ? "Edit Data Siswa"
+                                  : "Lengkapi Data Siswa"
+                              }
+                              punyaOrtu={s.orangTua.length > 0}
+                              onEditAkun={() => openEditAkun(s)}
+                              onEditData={() => openEditData(s)}
+                              onTautkan={() => openTautan(s)}
+                              onResetSiswa={() =>
                                 setResetConfirm({
                                   open: true,
                                   userId: s.userId,
@@ -1181,66 +1279,22 @@ export default function KelolaSiswaPage() {
                                   type: "SISWA",
                                 })
                               }
-                              className="rounded-xl text-xs font-semibold"
-                            >
-                              <RotateCcw className="h-3 w-3 mr-1" />
-                              Reset PW
-                            </Button>
-                            {s.orangTua.length > 0 && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() =>
-                                  setResetConfirm({
-                                    open: true,
-                                    userId: s.orangTua[0].userId,
-                                    nama: s.orangTua[0].nama,
-                                    type: "ORANG_TUA",
-                                  })
-                                }
-                                className="rounded-xl text-xs font-semibold"
-                              >
-                                <RotateCcw className="h-3 w-3 mr-1" />
-                                PW Ortu
-                              </Button>
-                            )}
-                            {s.orangTua.length === 0 && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => openTautan(s)}
-                                className="rounded-xl text-xs font-semibold border-dashed"
-                              >
-                                <UserPlus className="h-3 w-3 mr-1" />
-                                Tautkan Ortu
-                              </Button>
-                            )}
-                            <Button
-                              size="sm"
-                              variant="default"
-                              onClick={() =>
-                                setBerkasModal({ open: true, siswaId: s.id, nama: s.nama })
+                              onResetOrtu={() =>
+                                setResetConfirm({
+                                  open: true,
+                                  userId: s.orangTua[0].userId,
+                                  nama: s.orangTua[0].nama,
+                                  type: "ORANG_TUA",
+                                })
                               }
-                              className="rounded-xl text-xs font-semibold"
-                            >
-                              <FileText className="h-3 w-3 mr-1" />
-                              Berkas
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              onClick={() =>
+                              onHapus={() =>
                                 setHapusConfirm({
                                   open: true,
                                   userId: s.userId,
                                   nama: s.nama,
                                 })
                               }
-                              className="rounded-xl text-xs font-semibold"
-                            >
-                              <Trash2 className="h-3 w-3 mr-1" />
-                              Hapus
-                            </Button>
+                            />
                           </div>
                         </td>
                       </tr>
@@ -1249,13 +1303,16 @@ export default function KelolaSiswaPage() {
                 </table>
               </div>
 
-              {/* Mobile Card List */}
-              <div className="md:hidden p-4 space-y-3">
+              {/* Mobile / Tablet / layar sempit: kartu, karena tabel 5-6 kolom belum muat */}
+              <div className="xl:hidden p-4 space-y-3">
                 {siswaList.map((s) => (
-                  <div key={s.id} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-slate-800 text-sm">
+                  <div
+                    key={s.id}
+                    className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 lg:flex lg:items-center lg:gap-4 lg:space-y-0 lg:py-3"
+                  >
+                    <div className="flex items-start justify-between gap-2 lg:min-w-0 lg:flex-1 lg:items-center">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-800 text-sm truncate" title={s.nama}>
                           {s.nama}
                           {s.jenisKelamin === "LAKI_LAKI" && (
                             <span className="ml-2 inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-100 text-blue-800 align-middle">
@@ -1268,16 +1325,47 @@ export default function KelolaSiswaPage() {
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-500">
+                        <div className="text-xs text-slate-500 truncate">
                           {s.kelasNama
-                            ? `${s.jenjangNama ? s.jenjangNama + " " : ""}${s.kelasNama}`
+                            ? formatLabelKelas(s.jenjangNama, s.kelasNama)
                             : "Belum ada kelas"}
                         </div>
+                        {/* 1024–1279px: email / NIS / ortu dalam satu baris ringkas */}
+                        <div
+                          className="hidden lg:block text-[11px] leading-4 text-slate-500 truncate mt-0.5"
+                          title={[
+                            s.email,
+                            s.nisn && `NISN: ${s.nisn}`,
+                            s.nis && `NIS: ${s.nis}`,
+                            s.orangTua.length > 0
+                              ? `Ortu: ${s.orangTua[0].nama}`
+                              : "Belum ada ortu",
+                          ]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        >
+                          {[
+                            s.email,
+                            s.nisn && `NISN: ${s.nisn}`,
+                            s.nis && `NIS: ${s.nis}`,
+                            s.orangTua.length > 0
+                              ? `Ortu: ${s.orangTua[0].nama}`
+                              : "Belum ada ortu",
+                          ]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        </div>
                       </div>
-                      <StatusBadge status={s.aktif ? "AKTIF" : "NONAKTIF"} size="sm" />
+                      <span className="shrink-0 lg:hidden">
+                        <StatusBadge status={s.aktif ? "AKTIF" : "NONAKTIF"} size="sm" />
+                      </span>
                     </div>
 
-                    <div className="text-xs text-slate-600 space-y-1 bg-white p-3 rounded-xl border border-slate-100">
+                    <span className="hidden lg:inline-flex shrink-0">
+                      <StatusBadge status={s.aktif ? "AKTIF" : "NONAKTIF"} />
+                    </span>
+
+                    <div className="text-xs text-slate-600 space-y-1 bg-white p-3 rounded-xl border border-slate-100 lg:hidden">
                       {s.username && (
                         <div className="flex items-center gap-1">
                           <User className="h-3 w-3 text-slate-400" />
@@ -1292,7 +1380,7 @@ export default function KelolaSiswaPage() {
                       )}
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2 pt-1 lg:hidden">
                       <Button
                         size="sm"
                         variant="outline"
@@ -1382,6 +1470,56 @@ export default function KelolaSiswaPage() {
                         <Trash2 className="h-3 w-3 mr-1" />
                         Hapus Siswa
                       </Button>
+                    </div>
+
+                    {/* Aksi ringkas 1024–1279px: sama seperti tabel */}
+                    <div className="hidden lg:flex items-center justify-end gap-1.5 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="default"
+                        onClick={() =>
+                          setBerkasModal({ open: true, siswaId: s.id, nama: s.nama })
+                        }
+                        className="rounded-xl text-xs font-semibold whitespace-nowrap"
+                      >
+                        <FileText className="h-3 w-3 mr-1" />
+                        Berkas
+                      </Button>
+                      <MenuAksiSiswa
+                        nama={s.nama}
+                        labelEdit={
+                          s.jenisKelamin && s.kelasNama
+                            ? "Edit Data Siswa"
+                            : "Lengkapi Data Siswa"
+                        }
+                        punyaOrtu={s.orangTua.length > 0}
+                        onEditAkun={() => openEditAkun(s)}
+                        onEditData={() => openEditData(s)}
+                        onTautkan={() => openTautan(s)}
+                        onResetSiswa={() =>
+                          setResetConfirm({
+                            open: true,
+                            userId: s.userId,
+                            nama: s.nama,
+                            type: "SISWA",
+                          })
+                        }
+                        onResetOrtu={() =>
+                          setResetConfirm({
+                            open: true,
+                            userId: s.orangTua[0].userId,
+                            nama: s.orangTua[0].nama,
+                            type: "ORANG_TUA",
+                          })
+                        }
+                        onHapus={() =>
+                          setHapusConfirm({
+                            open: true,
+                            userId: s.userId,
+                            nama: s.nama,
+                          })
+                        }
+                      />
                     </div>
                   </div>
                 ))}
@@ -1948,7 +2086,7 @@ export default function KelolaSiswaPage() {
                     <SelectContent>
                       {kelasCocokGender.map((k) => (
                         <SelectItem key={k.id} value={k.id}>
-                          {k.jenjangNama} - {k.nama}
+                          {formatLabelKelas(k.jenjangNama, k.nama)}
                           {k.jenisKelamin === "LAKI_LAKI" ? " (Ikhwan)" : k.jenisKelamin === "PEREMPUAN" ? " (Akhwat)" : ""} ({k.jumlahSiswa}/{k.kapasitas} siswa)
                         </SelectItem>
                       ))}
@@ -2535,7 +2673,7 @@ export default function KelolaSiswaPage() {
                   <SelectItem value="NONE">Belum ada kelas</SelectItem>
                   {kelasUntukEdit.map((k) => (
                     <SelectItem key={k.id} value={k.id}>
-                      {k.jenjangNama} - {k.nama}
+                      {formatLabelKelas(k.jenjangNama, k.nama)}
                       {k.jenisKelamin === "LAKI_LAKI"
                         ? " (Ikhwan)"
                         : k.jenisKelamin === "PEREMPUAN"

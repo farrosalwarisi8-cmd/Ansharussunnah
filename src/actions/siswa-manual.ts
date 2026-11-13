@@ -853,6 +853,8 @@ export async function getDaftarSiswaManual(options?: {
   pageSize?: number
   search?: string
   kelasNama?: string
+  /** Nama jenjang untuk mempersempit filter kelas (mis. hanya "Kelas 1" MI). */
+  jenjangNama?: string
   jenisKelamin?: "LAKI_LAKI" | "PEREMPUAN"
   /** Hanya tampilkan siswa yang belum punya relasi orang tua (butuh tautan). */
   tanpaOrangTua?: boolean
@@ -865,6 +867,7 @@ export async function getDaftarSiswaManual(options?: {
     const pagination = normalizePagination(options)
     const search = options?.search?.trim()
     const kelasNama = options?.kelasNama?.trim()
+    const jenjangNama = options?.jenjangNama?.trim()
 
     console.log(
       `[student-list] request page=${pagination.page} pageSize=${pagination.pageSize} search=${search || "-"} kelas=${kelasNama || "ALL"}`,
@@ -880,7 +883,11 @@ export async function getDaftarSiswaManual(options?: {
     // dengan string kosong menghasilkan kelas.nama = "" yang tidak pernah
     // cocok dan membuat daftar tampak kosong padahal data ada.
     if (kelasNama && kelasNama !== "ALL") {
-      where.kelas = { nama: kelasNama }
+      // Nama kelas bisa sama di beberapa jenjang (Kelas 1 ada di MI, MTs, dan
+      // MA), jadi jenjang ikut difilter bila dikirim agar hasilnya tidak campur.
+      where.kelas = jenjangNama
+        ? { nama: kelasNama, jenjang: { nama: jenjangNama } }
+        : { nama: kelasNama }
     }
     if (search) {
       where.OR = [

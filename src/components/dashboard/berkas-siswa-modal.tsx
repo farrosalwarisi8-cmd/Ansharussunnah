@@ -14,6 +14,7 @@ import {
   type BerkasSiswaData,
 } from "@/actions/berkas-siswa"
 import { useToast } from "@/hooks/use-toast"
+import { formatLabelKelas } from "@/lib/format-kelas"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -335,7 +336,7 @@ export function BerkasSiswaModal({
                     {s.kelasNama && (
                       <p className="text-xs text-slate-500">
                         {s.jenisKelamin === "LAKI_LAKI" ? "Ikhwan" : s.jenisKelamin === "PEREMPUAN" ? "Akhwat" : "—"}{" "}
-                        • {s.jenjangNama} {s.kelasNama}
+                        • {formatLabelKelas(s.jenjangNama, s.kelasNama)}
                       </p>
                     )}
                   </div>
@@ -548,7 +549,7 @@ export function BerkasSiswaModal({
                   />
                   <PrintRow label="NISN" value={data.siswa.nisn} />
                   <PrintRow label="NIS" value={data.siswa.nis} />
-                  <PrintRow label="Kelas" value={data.siswa.kelasNama ? `${data.siswa.jenjangNama || ""} ${data.siswa.kelasNama}` : null} />
+                  <PrintRow label="Kelas" value={data.siswa.kelasNama ? formatLabelKelas(data.siswa.jenjangNama, data.siswa.kelasNama) : null} />
                   <PrintRow label="Email" value={data.siswa.email} />
                 </PrintSection>
 

@@ -12,6 +12,7 @@ import {
   type HasilGenerateSppKhusus,
 } from "@/actions/akuntansi"
 import { getStrukturKelasUntukKeuangan } from "@/actions/siswa-keuangan"
+import { formatLabelKelas } from "@/lib/format-kelas"
 import {
   FileSpreadsheet,
   Loader2,
@@ -422,7 +423,7 @@ export function SppKhususTab() {
                           )}
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5">
-                          {s.jenjangNama || "—"} {s.kelasNama ? `• Kelas ${s.kelasNama}` : ""}{" "}
+                          {formatLabelKelas(s.jenjangNama, s.kelasNama) || "—"}{" "}
                           {s.jenisKelamin === "LAKI_LAKI" ? "(Ikhwan)" : s.jenisKelamin === "PEREMPUAN" ? "(Akhwat)" : ""}
                         </div>
                         <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap gap-x-3">

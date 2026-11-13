@@ -16,6 +16,7 @@ import {
   Users,
 } from "lucide-react"
 import { useDashboard, type ChildStudent } from "@/components/dashboard/dashboard-context"
+import { formatLabelKelas } from "@/lib/format-kelas"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -85,7 +86,7 @@ function ChildCardGrid({
                   </p>
                   <p className="flex items-center justify-center gap-1.5 text-xs text-slate-500">
                     <GraduationCap className="h-3.5 w-3.5 text-yellow-500" aria-hidden="true" />
-                    {child.jenjangNama} — {child.kelasNama}
+                    {formatLabelKelas(child.jenjangNama, child.kelasNama)}
                   </p>
                   {child.nisn && (
                     <p className="font-mono text-[11px] text-slate-400">NISN: {child.nisn}</p>
@@ -141,7 +142,7 @@ function ChildSkeleton() {
 function ChildStatsDashboard({ selectedChild }: { selectedChild: ChildStudent }) {
   const childName = selectedChild.nama
   const firstName = childName.split(" ")[0]
-  const childClass = `${selectedChild.jenjangNama} - ${selectedChild.kelasNama}`
+  const childClass = formatLabelKelas(selectedChild.jenjangNama, selectedChild.kelasNama)
 
   const [data, setData] = React.useState<RangkumanSiswa | null>(null)
   const [loading, setLoading] = React.useState(true)

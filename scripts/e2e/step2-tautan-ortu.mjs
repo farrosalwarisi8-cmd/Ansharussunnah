@@ -158,6 +158,19 @@ try {
   log("siswa yang ditautkan:", namaSiswa)
 
   // ---------- 4. BUKA DIALOG TAUTAN ----------
+  // Sejak kolom Aksi dipadatkan, "Tautkan Ortu" ada di dalam menu ⋯.
+  const menuTerbuka = await evalJs(
+    ws,
+    `(() => {
+      const tr = document.querySelector('table.data-table tbody tr');
+      const btn = tr && tr.querySelector('button[aria-label^="Aksi lain"]');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`,
+  )
+  if (!menuTerbuka) fail("tombol menu aksi baris tidak ditemukan")
+  await sleep(500)
   await clickText(ws, "Tautkan Ortu")
   await waitFor(
     async () => evalJs(ws, `!!document.querySelector('[role="dialog"]')`),

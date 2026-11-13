@@ -15,6 +15,7 @@ import {
 } from "@/actions/siswa-keuangan"
 import { useToast } from "@/hooks/use-toast"
 import { Role } from "@/lib/roles"
+import { formatLabelKelas } from "@/lib/format-kelas"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -254,7 +255,7 @@ function SiswaKeuanganSelector({
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-slate-800 truncate">{s.nama}</div>
                   <div className="text-xs text-slate-500">
-                    {s.jenjangNama || "—"} {s.kelasNama ? `• Kelas ${s.kelasNama}` : ""} {s.nisn ? `• NISN ${s.nisn}` : ""}
+                    {formatLabelKelas(s.jenjangNama, s.kelasNama) || "—"} {s.nisn ? `• NISN ${s.nisn}` : ""}
                   </div>
                 </div>
                 {selectedSiswaId === s.id && (

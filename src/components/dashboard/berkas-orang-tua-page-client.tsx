@@ -13,6 +13,7 @@ import { useDashboard } from "@/components/dashboard/dashboard-context"
 import { DashboardHeader } from "@/components/dashboard/dashboard-header"
 import { ChildSelector } from "@/components/dashboard/child-selector"
 import { useToast } from "@/hooks/use-toast"
+import { formatLabelKelas } from "@/lib/format-kelas"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -184,7 +185,7 @@ export default function BerkasOrangTuaPage() {
                 <User className="h-4 w-4 text-slate-400" /> {s.nama}
               </p>
               <p className="text-slate-600">
-                {s.jenjangNama} {s.kelasNama}
+                {formatLabelKelas(s.jenjangNama, s.kelasNama)}
               </p>
               {s.nisn && (
                 <p className="text-xs text-slate-500 font-mono">NISN: {s.nisn}</p>
