@@ -4,7 +4,6 @@ const requiredEnvVars = [
   "DATABASE_URL",
   "DIRECT_URL",
   "NEXT_PUBLIC_SUPABASE_URL",
-  "NEXT_PUBLIC_SUPABASE_ANON_KEY",
   "SUPABASE_SERVICE_ROLE_KEY",
   "RESEND_API_KEY",
   "NEXT_PUBLIC_APP_URL",
@@ -17,6 +16,17 @@ export function validateEnv() {
     if (!process.env[envVar]) {
       missing.push(envVar)
     }
+  }
+
+  // Kunci publik Supabase boleh memakai nama env baru (publishable key) atau
+  // nama lama (anon key) — lihat src/lib/supabase/key.ts.
+  if (
+    !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY &&
+    !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  ) {
+    missing.push(
+      "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (atau NEXT_PUBLIC_SUPABASE_ANON_KEY)"
+    )
   }
 
   if (missing.length > 0) {

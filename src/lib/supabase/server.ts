@@ -3,14 +3,15 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr"
 import { cookies } from "next/headers"
 import { cache } from "react"
+import { getSupabaseAnonKey, getSupabaseUrl } from "@/lib/supabase/key"
 
 export const createSupabaseServerClient = cache(async () => {
   const cookieStore = await cookies()
   const isProduction = process.env.NODE_ENV === "production"
 
   return createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    getSupabaseUrl(),
+    getSupabaseAnonKey(),
     {
       cookies: {
         getAll() {

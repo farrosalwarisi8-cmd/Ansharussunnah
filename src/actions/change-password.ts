@@ -5,6 +5,7 @@
 import prisma from "@/lib/prisma"
 import { requireAuth } from "@/lib/auth"
 import { createSupabaseAdmin } from "@/lib/supabase/admin"
+import { getSupabaseAnonKey, getSupabaseUrl } from "@/lib/supabase/key"
 import { rateLimitAsyncStrict, getClientIpFromHeaders } from "@/lib/rate-limit"
 import type { ActionResponse } from "@/types"
 import { revalidatePath } from "next/cache"
@@ -71,8 +72,8 @@ export async function changePassword(
     // anon key sehingga rate limiting Supabase Auth per-user tetap berlaku.
     const { createClient } = await import("@supabase/supabase-js")
     const verifySupabase = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      getSupabaseUrl(),
+      getSupabaseAnonKey(),
       {
         auth: {
           autoRefreshToken: false,

@@ -2,6 +2,7 @@
 
 import { createServerClient, type CookieOptions } from "@supabase/ssr"
 import { NextResponse, type NextRequest } from "next/server"
+import { getSupabaseAnonKey, getSupabaseUrl } from "@/lib/supabase/key"
 
 // Route yang boleh diakses tanpa login
 const PUBLIC_ROUTES = [
@@ -51,8 +52,8 @@ function isGuestOnlyRoute(pathname: string): boolean {
 export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request })
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  const supabaseUrl = getSupabaseUrl()
+  const supabaseAnonKey = getSupabaseAnonKey()
 
   const { pathname } = request.nextUrl
 
@@ -80,7 +81,7 @@ export async function middleware(request: NextRequest) {
   // Server Component sebagai identitas yang dipercaya.
   if (!supabaseUrl || !supabaseAnonKey) {
     console.warn(
-      "[middleware] NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY is not set. Auth middleware is disabled."
+      "[middleware] NEXT_PUBLIC_SUPABASE_URL atau kunci publik Supabase (NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY / NEXT_PUBLIC_SUPABASE_ANON_KEY) belum diset. Auth middleware dinonaktifkan."
     )
     clearAuthUserHeader(request, supabaseResponse)
     return supabaseResponse

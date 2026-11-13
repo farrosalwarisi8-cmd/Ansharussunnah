@@ -3,6 +3,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { createServerClient } from "@supabase/ssr"
 import prisma from "@/lib/prisma"
+import { getSupabaseAnonKey, getSupabaseUrl } from "@/lib/supabase/key"
 
 const ROLE_COOKIE = "selected_role"
 const USER_ID_COOKIE = "selected_user_id"
@@ -11,8 +12,8 @@ const USER_ID_COOKIE = "selected_user_id"
  * GET /api/pilih-role — Return all roles for the current auth user
  */
 export async function GET(request: NextRequest) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  const supabaseUrl = getSupabaseUrl()
+  const supabaseAnonKey = getSupabaseAnonKey()
 
   if (!supabaseUrl || !supabaseAnonKey) {
     return NextResponse.json({ roles: [] })
@@ -62,8 +63,8 @@ export async function POST(request: NextRequest) {
   }
 
   // Verify this user record exists and belongs to the current auth user
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  const supabaseUrl = getSupabaseUrl()
+  const supabaseAnonKey = getSupabaseAnonKey()
 
   if (!supabaseUrl || !supabaseAnonKey) {
     return NextResponse.json({ success: false, message: "Konfigurasi tidak valid" }, { status: 500 })
