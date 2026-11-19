@@ -63,21 +63,44 @@ export async function assignGuruKeKelas(
       }
     }
 
-    // Cek apakah kombinasi guru+kelas+mapel sudah ada
+    // Resolusi mapel SEBELUM cek duplikat: nama dibandingkan setelah trim dan
+    // case-insensitive, lalu semua pengecekan memakai ID. Dengan begitu cek
+    // duplikat tidak lagi meleset hanya karena spasi/kapitalisasi nama mapel
+    // berbeda antara nilai dropdown dan data di DB.
+    const mapelKandidat = await prisma.mataPelajaran.findMany({
+      where: { aktif: true },
+      select: {
+        id: true,
+        nama: true,
+        jenisKelamin: true,
+        jenjangId: true,
+        mapelKelas: { where: { kelasId }, select: { id: true } },
+      },
+    })
+    const targetMapel = mataPelajaran.trim().toLowerCase()
+    const mapelCocok = mapelKandidat.filter(
+      (m) => m.nama.trim().toLowerCase() === targetMapel,
+    )
+    // Utamakan mapel yang memang terdaftar untuk kelas ini, lalu yang sejenjang,
+    // lalu mapel global. Nama mapel boleh sama di jenjang berbeda.
+    const mapel =
+      mapelCocok.find((m) => m.mapelKelas.length > 0) ??
+      mapelCocok.find((m) => m.jenjangId === kelas.jenjangId) ??
+      mapelCocok.find((m) => m.jenjangId === null) ??
+      mapelCocok[0]
+    if (!mapel) {
+      return { success: false, message: `Mata pelajaran "${mataPelajaran}" tidak ditemukan` }
+    }
+
+    // Cek apakah kombinasi guru+kelas+mapel sudah ada (berbasis ID).
     const existing = await prisma.guruKelas.findFirst({
-      where: { guruId, kelasId, mataPelajaran: { nama: mataPelajaran } },
+      where: { guruId, kelasId, mataPelajaranId: mapel.id },
     })
     if (existing) {
       return {
         success: false,
-        message: `Guru ini sudah ditugaskan untuk mapel "${mataPelajaran}" di kelas ini`,
+        message: `Guru ini sudah ditugaskan untuk mapel "${mapel.nama}" di kelas ini`,
       }
-    }
-
-    // Cari mata pelajaran berdasarkan nama untuk create
-    const mapel = await prisma.mataPelajaran.findFirst({ where: { nama: mataPelajaran } })
-    if (!mapel) {
-      return { success: false, message: `Mata pelajaran "${mataPelajaran}" tidak ditemukan` }
     }
 
     // Validasi gender mapel khusus gender terhadap guru & kelas

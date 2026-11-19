@@ -12,6 +12,7 @@ const {
   mockParentStudentFindUnique,
   mockParentStudentCreate,
   mockKelasFindUnique,
+  mockKelasFindMany,
   mockCreateUser,
   mockDeleteUser,
   mockListUsers,
@@ -34,6 +35,7 @@ const {
   mockParentStudentFindUnique: vi.fn(),
   mockParentStudentCreate: vi.fn(),
   mockKelasFindUnique: vi.fn(),
+  mockKelasFindMany: vi.fn().mockResolvedValue([]),
   mockCreateUser: vi.fn(),
   mockDeleteUser: vi.fn().mockResolvedValue({ error: null }),
   mockListUsers: vi.fn().mockResolvedValue({ data: { users: [] }, error: null }),
@@ -82,6 +84,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     kelas: {
       findUnique: mockKelasFindUnique,
+      findMany: mockKelasFindMany,
     },
     pendaftaran: {
       findFirst: mockPendaftaranFindFirst,
@@ -748,6 +751,9 @@ describe("getDaftarSiswaManual", () => {
   it("menerapkan filter kelas, gender, dan pencarian di server", async () => {
     mockSiswaFindMany.mockResolvedValue([])
     mockSiswaCount.mockResolvedValue(0)
+    mockKelasFindMany.mockResolvedValue([
+      { id: "kelas-7a", nama: "7A", jenjang: { nama: "Tsanawiyah" } },
+    ])
 
     await getDaftarSiswaManual({
       page: 1,
@@ -762,9 +768,30 @@ describe("getDaftarSiswaManual", () => {
         where: expect.objectContaining({
           deleted_at: null,
           jenisKelamin: "LAKI_LAKI",
-          kelas: { nama: "7A" },
+          kelasId: { in: ["kelas-7a"] },
           OR: expect.any(Array),
         }),
+      }),
+    )
+  })
+
+  it("filter kelas tetap cocok walau nama kelas di DB punya spasi ekstra", async () => {
+    mockSiswaFindMany.mockResolvedValue([])
+    mockSiswaCount.mockResolvedValue(0)
+    mockKelasFindMany.mockResolvedValue([
+      { id: "kelas-2-mi", nama: "Kelas 2 ", jenjang: { nama: "Madrasah Ibtidaiyyah" } },
+      { id: "kelas-2-mts", nama: "Kelas 2", jenjang: { nama: "Madrasah Mutawasithah" } },
+    ])
+
+    await getDaftarSiswaManual({
+      page: 1,
+      kelasNama: "Kelas 2",
+      jenjangNama: "Madrasah Ibtidaiyyah",
+    })
+
+    expect(mockSiswaFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ kelasId: { in: ["kelas-2-mi"] } }),
       }),
     )
   })

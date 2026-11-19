@@ -22,8 +22,11 @@ export const jenjangSchema = z.object({
 export type JenjangFormValues = z.infer<typeof jenjangSchema>
 
 export const kelasSchema = z.object({
+  // Nama kelas dipakai sebagai kunci filter (jenjang + nama), jadi spasi di
+  // awal/akhir harus dibuang agar tidak menghasilkan kelas yang tak bisa dicari.
   nama: z
     .string()
+    .trim()
     .min(1, "Nama kelas wajib diisi")
     .max(50, "Nama kelas maksimal 50 karakter"),
   jenjangId: z
@@ -56,6 +59,7 @@ export const updateKelasSchema = z
   .object({
     nama: z
       .string()
+      .trim()
       .min(1, "Nama kelas wajib diisi")
       .max(50, "Nama kelas maksimal 50 karakter")
       .optional(),

@@ -89,7 +89,7 @@ export type UpdateAkunGuruValues = z.infer<typeof updateAkunGuruSchema>
 export const assignGuruKeKelasSchema = z.object({
   guruId: z.string().min(1, "Guru wajib dipilih"),
   kelasId: z.string().min(1, "Kelas wajib dipilih"),
-  mataPelajaran: z.string().min(2, "Mata pelajaran wajib diisi").max(100),
+  mataPelajaran: z.string().trim().min(2, "Mata pelajaran wajib diisi").max(100),
 })
 
 export type AssignGuruKeKelasValues = z.infer<typeof assignGuruKeKelasSchema>

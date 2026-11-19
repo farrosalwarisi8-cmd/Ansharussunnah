@@ -885,9 +885,20 @@ export async function getDaftarSiswaManual(options?: {
     if (kelasNama && kelasNama !== "ALL") {
       // Nama kelas bisa sama di beberapa jenjang (Kelas 1 ada di MI, MTs, dan
       // MA), jadi jenjang ikut difilter bila dikirim agar hasilnya tidak campur.
-      where.kelas = jenjangNama
-        ? { nama: kelasNama, jenjang: { nama: jenjangNama } }
-        : { nama: kelasNama }
+      // Pencocokan dilakukan setelah trim di kedua sisi: filter string persis
+      // pernah menghasilkan daftar kosong palsu saat nama kelas di DB punya
+      // spasi ekstra (mis. "Kelas 2 "), karena nilai dari dropdown sudah di-trim.
+      const kelasKandidat = await prisma.kelas.findMany({
+        select: { id: true, nama: true, jenjang: { select: { nama: true } } },
+      })
+      const kelasIdCocok = kelasKandidat
+        .filter(
+          (k) =>
+            k.nama.trim() === kelasNama &&
+            (!jenjangNama || k.jenjang.nama.trim() === jenjangNama),
+        )
+        .map((k) => k.id)
+      where.kelasId = { in: kelasIdCocok }
     }
     if (search) {
       where.OR = [
