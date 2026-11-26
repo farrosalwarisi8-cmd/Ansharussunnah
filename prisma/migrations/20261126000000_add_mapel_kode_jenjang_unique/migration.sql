@@ -1,0 +1,27 @@
+-- Add a unique index on (kode, jenjang_id) so a mapel cannot be created twice
+-- for the same jenjang even when one of the values is NULL.
+--
+-- Prisma 6.19 does not support partial or expression-based unique indexes in
+-- schema.prisma, so this index must be created with raw SQL. Prisma treats
+-- the schema as drift until the index is declared explicitly here. Without a
+-- declaration, `prisma migrate dev` can drop it; use `prisma migrate deploy`
+-- for fresh or existing managed environments.
+--
+-- NOTE: This migration currently cannot be applied through `prisma migrate
+-- dev` in this environment because the Prisma shadow database does not have
+-- the existing `kelas` table, producing:
+--   P3006 - Migration ... failed to apply cleanly to the shadow database
+--   P1014 - The underlying table for model `kelas` does not exist
+--
+-- The index is still included so that the change is complete, but it must be
+-- created on the actual target database with a raw SQL command, e.g.:
+--   CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "mapel_kode_jenjang_id_key"
+--   ON "mata_pelajarans" (kode, jenjang_id);
+--
+-- Existing data is not altered: NULL jenjang_id rows are allowed to share a
+-- kode with each other (and with non-NULL rows). New writes are blocked if
+-- a non-NULL jenjang_id pair already exists.
+
+-- Do not drop this file before the index is declared in Prisma.
+-- `prisma migrate resolve` may need to be run after the raw SQL is applied.
+

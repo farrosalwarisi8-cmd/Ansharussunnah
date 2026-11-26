@@ -242,7 +242,10 @@ export async function createMapel(payload: MapelFormValues): Promise<ActionRespo
     if (genderError) return { success: false, message: genderError }
 
     const existing = await prisma.mataPelajaran.findFirst({
-      where: { OR: [{ kode }, { nama }] },
+      where: {
+        OR: [{ kode }, { nama }],
+        jenjangId,
+      },
     })
 
     if (existing) {

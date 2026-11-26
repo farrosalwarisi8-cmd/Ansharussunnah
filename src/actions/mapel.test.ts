@@ -288,7 +288,7 @@ describe("createMapel", () => {
     })
   })
 
-  it("should reject duplicate or invalid kelasIds", async () => {
+    it("should reject duplicate or invalid kelasIds", async () => {
     mockMataPelajaranFindFirst.mockResolvedValue(null)
     mockKelasFindMany.mockResolvedValue([{ id: "kelas-1" }])
 
@@ -304,28 +304,37 @@ describe("createMapel", () => {
     expect(mockMataPelajaranCreate).not.toHaveBeenCalled()
   })
 
-  it("should reject duplicate kode", async () => {
-    mockMataPelajaranFindFirst.mockResolvedValue({ kode: "MTK", nama: "Other" })
+  it("should reject duplicate nama in the same jenjang", async () => {
+    mockMataPelajaranFindFirst.mockResolvedValue({ kode: "OTH", nama: "Matematika" })
 
     const result = await createMapel({
-      kode: "MTK",
+      kode: "NEW",
       nama: "Matematika",
+      jenjangId: "jenjang-1",
     })
 
     expect(result.success).toBe(false)
     expect(result.message).toContain("sudah digunakan")
   })
 
-  it("should reject duplicate nama", async () => {
-    mockMataPelajaranFindFirst.mockResolvedValue({ kode: "OTH", nama: "Matematika" })
+  it("should allow same kode/nama in a different jenjang", async () => {
+    mockMataPelajaranFindFirst.mockResolvedValue(null)
 
     const result = await createMapel({
-      kode: "NEW",
+      kode: "MTK",
       nama: "Matematika",
+      jenjangId: "jenjang-2",
     })
 
-    expect(result.success).toBe(false)
-    expect(result.message).toContain("sudah digunakan")
+    expect(result.success).toBe(true)
+    expect(result.message).toContain("berhasil ditambahkan")
+    expect(mockMataPelajaranFindFirst).toHaveBeenCalledWith({
+      where: {
+        OR: [{ kode: "MTK" }, { nama: "Matematika" }],
+        jenjangId: "jenjang-2",
+      },
+    })
+    expect(mockMataPelajaranCreate).toHaveBeenCalled()
   })
 })
 
