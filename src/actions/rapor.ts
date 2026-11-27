@@ -248,8 +248,13 @@ async function hitungKehadiran(
   alpha: number
   persentase: string
 }> {
+  // Rapor hanya menghitung presensi UMUM (mataPelajaranId null), yaitu presensi
+  // harian per tanggal. Presensi per mata pelajaran dicatat sebagai baris
+  // terpisah untuk rekap guru; jika ikut dijumlahkan, satu hari bisa terhitung
+  // beberapa kali (1 baris umum + N baris mapel) sehingga total & persentase
+  // kehadiran di rapor membengkak melebihi hari efektif.
   const absensiList = await prisma.absensi.findMany({
-    where: { siswaId, periodeAjaranId },
+    where: { siswaId, periodeAjaranId, mataPelajaranId: null },
   })
 
   const hitung = { HADIR: 0, SAKIT: 0, IZIN: 0, ALPHA: 0 }
@@ -360,11 +365,13 @@ export async function getRekapRaporKelas(
             },
           },
         }),
-        // 3. Semua absensi untuk siswa di kelas ini
+        // 3. Semua absensi UMUM untuk siswa di kelas ini (lihat hitungKehadiran:
+        // presensi per mapel tidak dihitung di rapor agar tidak dobel per hari).
         prisma.absensi.findMany({
           where: {
             siswaId: { in: siswaIdList },
             periodeAjaranId,
+            mataPelajaranId: null,
           },
           select: {
             siswaId: true,
