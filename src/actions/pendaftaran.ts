@@ -90,17 +90,17 @@ export async function createPendaftaran(
     }
 
     const rawData = {
-      namaLengkap: formData.get("namaLengkap") as string,
-      tempatLahir: formData.get("tempatLahir") as string,
-      tanggalLahir: formData.get("tanggalLahir") as string,
-      jenisKelamin: formData.get("jenisKelamin") as string,
+      namaLengkap: (formData.get("namaLengkap") as string | null) ?? "",
+      tempatLahir: (formData.get("tempatLahir") as string | null) ?? "",
+      tanggalLahir: (formData.get("tanggalLahir") as string | null) ?? "",
+      jenisKelamin: (formData.get("jenisKelamin") as string | null) ?? "",
       agama: (formData.get("agama") as string) || undefined,
-      alamatSiswa: formData.get("alamatSiswa") as string,
+      alamatSiswa: (formData.get("alamatSiswa") as string | null) ?? "",
       nisn: (formData.get("nisn") as string) || undefined,
       noHpSiswa: (formData.get("noHpSiswa") as string) || undefined,
-      namaOrangTua: formData.get("namaOrangTua") as string,
-      noHpOrangTua: formData.get("noHpOrangTua") as string,
-      emailOrangTua: formData.get("emailOrangTua") as string,
+      namaOrangTua: (formData.get("namaOrangTua") as string | null) ?? "",
+      noHpOrangTua: (formData.get("noHpOrangTua") as string | null) ?? "",
+      emailOrangTua: (formData.get("emailOrangTua") as string | null) ?? "",
       alamatOrangTua: (formData.get("alamatOrangTua") as string) || undefined,
       namaAyahKandung: (formData.get("namaAyahKandung") as string) || undefined,
       statusAyahKandung: (formData.get("statusAyahKandung") as string) || undefined,
@@ -113,7 +113,7 @@ export async function createPendaftaran(
       kewarganegaraan: (formData.get("kewarganegaraan") as string) || undefined,
       kitas: (formData.get("kitas") as string) || undefined,
       asalNegara: (formData.get("asalNegara") as string) || undefined,
-      jenjangTujuanId: formData.get("jenjangTujuanId") as string,
+      jenjangTujuanId: (formData.get("jenjangTujuanId") as string | null) ?? "",
       kelasTujuanId: (formData.get("kelasTujuanId") as string) || undefined,
     }
 

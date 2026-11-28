@@ -845,7 +845,10 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
         // Tampilkan juga pesan per-kolom dari server (mis. "Data pendaftaran
         // tidak valid" saja tidak memberi tahu kolom mana yang salah).
         const detail = result.errors
-          ? Object.values(result.errors).flat().slice(0, 3).join(" ")
+          ? Object.entries(result.errors)
+              .map(([field, msgs]) => `${field}: ${(msgs as string[]).join(", ")}`)
+              .slice(0, 3)
+              .join(" ")
           : ""
         setServerError(
           [result.message || "Terjadi kesalahan. Silakan coba lagi.", detail]
