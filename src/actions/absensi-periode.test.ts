@@ -45,7 +45,12 @@ vi.mock("@/lib/prisma", () => ({
   default: {
     siswa: { findFirst: mocks.siswaFindFirst },
     periodeAjaran: { findUnique: mocks.periodeFindUnique },
-    mataPelajaran: { findFirst: vi.fn().mockResolvedValue(null) },
+    // Aksi me-resolve mapel lewat id sebelum validasi akses (lihat
+    // absensi-otorisasi.test.ts), jadi lookup ini harus tersedia.
+    mataPelajaran: {
+      findUnique: vi.fn().mockResolvedValue({ id: "mapel-1", nama: "Fiqih" }),
+      findFirst: vi.fn().mockResolvedValue({ id: "mapel-1", nama: "Fiqih" }),
+    },
     absensi: {
       findFirst: vi.fn(
         async ({

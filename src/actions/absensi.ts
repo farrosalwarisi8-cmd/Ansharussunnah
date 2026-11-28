@@ -46,6 +46,51 @@ async function verifyOrangTuaAksesSiswa(
 }
 
 // ========================================================
+// HELPER: Resolusi mata pelajaran dari payload
+// ========================================================
+
+/**
+ * Menentukan mata pelajaran yang akan dicatat dari payload absensi.
+ *
+ * Klien bisa mengirim `mataPelajaranId`, `mataPelajaran` (nama), atau keduanya.
+ * Hasil lookup selalu disertai NAMA karena `verifyGuruAksesKelas` memvalidasi
+ * hak mengajar lewat nama/id mapel: tanpa nama, guru bisa mencatat presensi
+ * mapel yang bukan ampuannya hanya dengan mengirim ID dari dropdown lain.
+ * `mapel: null` berarti presensi umum/harian (boleh untuk semua guru yang
+ * punya akses ke kelas).
+ */
+async function resolveMataPelajaran(
+  mataPelajaranId?: string | null,
+  mataPelajaran?: string
+): Promise<
+  { mapel: { id: string; nama: string } | null } | { error: string }
+> {
+  if (mataPelajaranId) {
+    const mapel = await prisma.mataPelajaran.findUnique({
+      where: { id: mataPelajaranId },
+      select: { id: true, nama: true },
+    })
+    if (!mapel) {
+      return { error: "Mata pelajaran yang dipilih tidak ditemukan" }
+    }
+    return { mapel }
+  }
+
+  if (mataPelajaran) {
+    const mapel = await prisma.mataPelajaran.findFirst({
+      where: { nama: mataPelajaran },
+      select: { id: true, nama: true },
+    })
+    if (!mapel) {
+      return { error: `Mata pelajaran "${mataPelajaran}" tidak ditemukan` }
+    }
+    return { mapel }
+  }
+
+  return { mapel: null }
+}
+
+// ========================================================
 // 1. ACTIONS GURU: INPUT ABSENSI
 // ========================================================
 
@@ -76,19 +121,18 @@ export async function inputAbsensiSingle(
       keterangan,
     } = validated.data
 
-    // Otorisasi: guru harus punya akses ke kelas ini (+ mapel jika diisi)
-    const { user, roleInKelas } = await verifyGuruAksesKelas(kelasId, mataPelajaran)
-
-    let resolvedMapelId = mataPelajaranId || null
-    if (!resolvedMapelId && mataPelajaran) {
-      const mapel = await prisma.mataPelajaran.findFirst({
-        where: { nama: mataPelajaran },
-        select: { id: true },
-      })
-      if (mapel) {
-        resolvedMapelId = mapel.id
-      }
+    // Otorisasi: guru harus punya akses ke kelas ini DAN ke mapel yang dicatat.
+    // Mapel di-resolve lebih dulu (id ATAU nama) agar validasi memakai nama
+    // mapel yang sebenarnya, bukan hanya yang dikirim klien.
+    const resolved = await resolveMataPelajaran(mataPelajaranId, mataPelajaran)
+    if ("error" in resolved) {
+      return { success: false, message: resolved.error }
     }
+    const { user, roleInKelas } = await verifyGuruAksesKelas(
+      kelasId,
+      resolved.mapel?.nama
+    )
+    const resolvedMapelId = resolved.mapel?.id ?? null
 
     // Validasi siswa benar-benar terdaftar di kelas ini
     const siswa = await prisma.siswa.findFirst({
@@ -200,18 +244,17 @@ export async function inputAbsensiBulk(
       absensi,
     } = validated.data
 
-    const { user, roleInKelas } = await verifyGuruAksesKelas(kelasId, mataPelajaran)
-
-    let resolvedMapelId = mataPelajaranId || null
-    if (!resolvedMapelId && mataPelajaran) {
-      const mapel = await prisma.mataPelajaran.findFirst({
-        where: { nama: mataPelajaran },
-        select: { id: true },
-      })
-      if (mapel) {
-        resolvedMapelId = mapel.id
-      }
+    // Lihat inputAbsensiSingle: mapel di-resolve dulu agar otorisasi mapel
+    // tetap berlaku walau klien hanya mengirim `mataPelajaranId`.
+    const resolved = await resolveMataPelajaran(mataPelajaranId, mataPelajaran)
+    if ("error" in resolved) {
+      return { success: false, message: resolved.error }
     }
+    const { user, roleInKelas } = await verifyGuruAksesKelas(
+      kelasId,
+      resolved.mapel?.nama
+    )
+    const resolvedMapelId = resolved.mapel?.id ?? null
 
     const periode = await prisma.periodeAjaran.findUnique({
       where: { id: periodeAjaranId },

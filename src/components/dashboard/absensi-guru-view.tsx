@@ -3,8 +3,8 @@
 import * as React from "react"
 import { inputAbsensiBulk, inputAbsensiSingle, getSiswaByKelas, getRekapKehadiranKelas } from "@/actions/absensi"
 import { getDaftarKelasYangDiajarGuru } from "@/actions/guru-kelas"
-import { getMapelAktif } from "@/actions/mapel"
 import { getPeriodeAjaranAktif } from "@/actions/periode-ajaran"
+import { getMapelTersedia } from "@/actions/struktur-akademik"
 import { useToast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -32,7 +32,6 @@ type KelasItem = {
 }
 type MapelItem = {
   id: string
-  kode: string
   nama: string
 }
 
@@ -75,28 +74,42 @@ export function GuruAbsensiView() {
   const [loadingRekap, setLoadingRekap] = React.useState(false)
   const [periodeAjaranId, setPeriodeAjaranId] = React.useState("")
 
-  // Muat periode ajaran aktif & daftar mapel
+  // Muat periode ajaran aktif
   React.useEffect(() => {
     let mounted = true
-    async function loadData() {
-      const [resPeriode, resMapel] = await Promise.all([
-        getPeriodeAjaranAktif(),
-        getMapelAktif(),
-      ])
-      if (mounted) {
-        if (resPeriode.success && resPeriode.data?.id) {
-          setPeriodeAjaranId(resPeriode.data.id)
-        }
-        if (resMapel.success && resMapel.data) {
-          setMapelList(resMapel.data as MapelItem[])
-        }
+    async function loadPeriode() {
+      const resPeriode = await getPeriodeAjaranAktif()
+      if (mounted && resPeriode.success && resPeriode.data?.id) {
+        setPeriodeAjaranId(resPeriode.data.id)
       }
     }
-    loadData()
+    loadPeriode()
     return () => {
       mounted = false
     }
   }, [])
+
+  // Muat mapel sesuai kelas terpilih. Guru hanya melihat mapel yang diampu di
+  // kelas itu (admin & wali kelas: seluruh mapel kelas), sehingga tidak ada
+  // pilihan mapel yang akan ditolak server saat disimpan.
+  React.useEffect(() => {
+    if (!selectedKelasId) return
+    let mounted = true
+    async function loadMapel() {
+      setSelectedMapelId("SEMUA")
+      const res = await getMapelTersedia(selectedKelasId)
+      if (!mounted) return
+      if (res.success && res.data) {
+        setMapelList(res.data.map((m) => ({ id: m.id, nama: m.nama })))
+      } else {
+        setMapelList([])
+      }
+    }
+    loadMapel()
+    return () => {
+      mounted = false
+    }
+  }, [selectedKelasId])
 
   const handleLoadRekap = async () => {
     if (!selectedKelasId) return
@@ -190,6 +203,9 @@ export function GuruAbsensiView() {
         kelasId: selectedKelasId,
         periodeAjaranId,
         mataPelajaranId: selectedMapelId !== "SEMUA" ? selectedMapelId : undefined,
+        mataPelajaran: selectedMapelId !== "SEMUA"
+          ? mapelList.find((m) => m.id === selectedMapelId)?.nama
+          : undefined,
         tanggal: selectedTanggal,
         absensi: students.map((s) => ({
           siswaId: s.siswaId,
@@ -283,7 +299,7 @@ export function GuruAbsensiView() {
                 <option value="SEMUA">Presensi Harian (Umum)</option>
                 {mapelList.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.kode} - {m.nama}
+                    {m.nama}
                   </option>
                 ))}
               </select>
@@ -448,6 +464,9 @@ export function GuruAbsensiView() {
                             kelasId: selectedKelasId,
                             periodeAjaranId,
                             mataPelajaranId: selectedMapelId !== "SEMUA" ? selectedMapelId : undefined,
+                            mataPelajaran: selectedMapelId !== "SEMUA"
+                              ? mapelList.find((m) => m.id === selectedMapelId)?.nama
+                              : undefined,
                             tanggal: selectedTanggal,
                             status: attendance[student.siswaId] || "HADIR",
                           })
