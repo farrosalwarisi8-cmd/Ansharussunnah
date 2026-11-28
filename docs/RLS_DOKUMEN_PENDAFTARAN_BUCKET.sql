@@ -15,12 +15,22 @@
 -- Calon siswa bisa upload dokumen pendaftaran (KK, akte, foto)
 -- ke folder milik pendaftaran tertentu.
 -- PendaftaranId adalah UUID yang tidak bisa ditebak.
-CREATE POLICY "Calon siswa dapat upload dokumen pendaftaran"
+-- Nama policy mengikuti yang aktif di produksi. Object key aplikasi:
+-- dokumen-pendaftaran/pendaftaran/temp-<id>/<file>, jadi folder pertama yang
+-- dicek adalah 'dokumen-pendaftaran'. Jangan menambahkan syarat
+-- `metadata->>'size'`: saat INSERT metadata belum memuat size sehingga upload
+-- selalu ditolak (batas 5 MB sudah dijaga file_size_limit bucket).
+DROP POLICY IF EXISTS dokumen_pendaftaran_upload ON storage.objects;
+
+CREATE POLICY dokumen_pendaftaran_upload
 ON storage.objects FOR INSERT
 TO anon, authenticated
 WITH CHECK (
   bucket_id = 'dokumen-pendaftaran'
   AND (storage.foldername(name))[1] = 'dokumen-pendaftaran'
+  AND lower(storage.extension(name)) = ANY (
+    ARRAY['jpg', 'jpeg', 'png', 'webp', 'pdf']
+  )
 );
 
 -- =============================================

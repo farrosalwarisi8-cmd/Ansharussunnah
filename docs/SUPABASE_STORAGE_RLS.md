@@ -332,12 +332,21 @@ File disimpan di path `dokumen-pendaftaran/pendaftaran/{tempId}/{randomFile}`.
 -- =============================================
 -- Calon siswa bisa upload dokumen pendaftaran ke folder milik pendaftaran tertentu.
 -- PendaftaranId adalah UUID yang tidak bisa ditebak.
-CREATE POLICY "Calon siswa dapat upload dokumen pendaftaran"
+-- PENTING: object key dari aplikasi adalah
+-- `dokumen-pendaftaran/pendaftaran/temp-{id}/{file}` (nama bucket ikut di
+-- dalam key). Jadi folder PERTAMA yang harus dicek adalah 'dokumen-pendaftaran',
+-- bukan 'pendaftaran'. Jangan menambahkan syarat `metadata->>'size'` di sini:
+-- saat INSERT metadata belum memuat size sehingga policy selalu gagal; batas
+-- 5 MB sudah ditegakkan oleh file_size_limit bucket.
+CREATE POLICY "dokumen_pendaftaran_upload"
 ON storage.objects FOR INSERT
 TO anon, authenticated
 WITH CHECK (
   bucket_id = 'dokumen-pendaftaran'
   AND (storage.foldername(name))[1] = 'dokumen-pendaftaran'
+  AND lower(storage.extension(name)) = ANY (
+    ARRAY['jpg', 'jpeg', 'png', 'webp', 'pdf']
+  )
 );
 
 -- =============================================
