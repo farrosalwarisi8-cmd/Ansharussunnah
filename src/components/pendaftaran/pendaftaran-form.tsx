@@ -4,7 +4,7 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { useForm } from "react-hook-form"
+import { useForm, type FieldErrors } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import {
   pendaftaranSchema,
@@ -264,6 +264,11 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
   const [currentStep, setCurrentStep] = React.useState(1)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [serverError, setServerError] = React.useState<string | null>(null)
+  // Pesan error tampil di paling atas form, sementara pengguna hampir selalu
+  // berada di tombol "Daftar Sekarang" (paling bawah). Tanpa auto-scroll,
+  // kegagalan terlihat seperti "tombol tidak bereaksi" dan penyebabnya tidak
+  // pernah terbaca.
+  const errorRef = React.useRef<HTMLDivElement | null>(null)
 
   const [filesKK, setFilesKK] = React.useState<File[]>([])
   const [filesAkte, setFilesAkte] = React.useState<File[]>([])
@@ -666,6 +671,13 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
     return true
   }
 
+  // Setiap kali error muncul, bawa layar ke pesannya: pengguna sedang berada
+  // di bagian bawah form saat menekan "Daftar Sekarang".
+  React.useEffect(() => {
+    if (!serverError) return
+    errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [serverError])
+
   const goToNextStep = async () => {
     const valid = await validateStep(currentStep)
     if (valid && currentStep < STEPS.length) {
@@ -686,6 +698,28 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
   // Enter di kolom teks mana pun akan menjalankan validasi SELURUH form dan
   // langsung membuat pendaftaran + pindah ke halaman sukses tanpa melewati
   // langkah 4 & 5 (dan tanpa menekan tombol "Daftar Sekarang").
+  /**
+   * Validasi client gagal saat submit: pengguna berada di langkah 5 sedangkan
+   * kolom yang bermasalah ada di langkah 1-4, sehingga tanpa ini klik tombol
+   * tidak menghasilkan apa pun yang terlihat. Kembalikan ke langkah pertama
+   * yang bermasalah dan jelaskan alasannya.
+   */
+  const onInvalid = (errs: FieldErrors<PendaftaranFormValues>) => {
+    const langkahError = (Object.keys(stepFields).map(Number) as number[])
+      .sort((a, b) => a - b)
+      .find((step) => stepFields[step].some((field) => Boolean(errs[field])))
+
+    setServerError(
+      langkahError
+        ? `Ada isian yang belum lengkap atau tidak valid di langkah ${langkahError}. Anda dikembalikan ke langkah tersebut — periksa kolom bertanda merah.`
+        : "Ada isian yang belum lengkap atau tidak valid. Periksa kembali kolom bertanda merah."
+    )
+
+    if (langkahError && langkahError !== currentStep) {
+      setCurrentStep(langkahError)
+    }
+  }
+
   const handleFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (currentStep < STEPS.length) {
@@ -693,7 +727,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
       // validasi langkah berjalan, tapi form TIDAK dikirim.
       void goToNextStep()
     } else {
-      void handleSubmit(onSubmit)(e)
+      void handleSubmit(onSubmit, onInvalid)(e)
     }
   }
 
@@ -808,14 +842,35 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
           `/pendaftaran/sukses?nomor=${result.data.nomorPendaftaran}`
         )
       } else {
+        // Tampilkan juga pesan per-kolom dari server (mis. "Data pendaftaran
+        // tidak valid" saja tidak memberi tahu kolom mana yang salah).
+        const detail = result.errors
+          ? Object.values(result.errors).flat().slice(0, 3).join(" ")
+          : ""
         setServerError(
-          result.message || "Terjadi kesalahan. Silakan coba lagi."
+          [result.message || "Terjadi kesalahan. Silakan coba lagi.", detail]
+            .filter(Boolean)
+            .join(" ")
         )
         await cleanupUploadedFiles()
       }
     } catch (error) {
       console.error("Submit error:", error)
-      setServerError("Terjadi kesalahan. Silakan coba lagi.")
+      // Server action yang tidak dikenal terjadi saat tab masih memakai bundle
+      // dari deploy lama (aplikasi diperbarui setelah halaman dibuka). Tanpa
+      // pesan khusus, gejalanya "tombol tidak bereaksi" dan pendaftar
+      // mengulang terus tanpa tahu harus memuat ulang halaman.
+      const pesanMentah = error instanceof Error ? error.message : String(error ?? "")
+      const halamanUsang =
+        /Failed to find Server Action|failed to find the requested action|Server Action .* (was )?not found/i.test(
+          pesanMentah
+        )
+
+      setServerError(
+        halamanUsang
+          ? "Halaman ini sudah usang karena aplikasi baru saja diperbarui. Muat ulang halaman ini (Ctrl+Shift+R, atau tarik ke bawah di HP) lalu kirim ulang. Data draft teks Anda tetap tersimpan; berkas perlu dipilih ulang."
+          : "Terjadi kesalahan saat mengirim pendaftaran. Silakan muat ulang halaman lalu coba lagi. Jika tetap gagal, hubungi admin sekolah."
+      )
       await cleanupUploadedFiles()
     } finally {
       setIsSubmitting(false)
@@ -825,7 +880,12 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
   return (
     <form onSubmit={handleFormSubmit} className="space-y-6">
       {serverError && (
-        <div className="bg-destructive/10 border border-destructive/20 text-destructive rounded-xl p-4 text-sm">
+        <div
+          ref={errorRef}
+          role="alert"
+          aria-live="assertive"
+          className="bg-destructive/10 border border-destructive/20 text-destructive rounded-xl p-4 text-sm"
+        >
           {serverError}
         </div>
       )}
