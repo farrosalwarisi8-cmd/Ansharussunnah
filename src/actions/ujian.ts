@@ -1566,7 +1566,14 @@ export async function submitPengerjaanUjian(
         ujian: {
           include: {
             soal: {
-              include: { opsi: true },
+              // Grading hanya butuh kolom ini; jangan muat pertanyaan/gambar/teks
+              // opsi (over-fetch) pada jalur submit yang panas.
+              select: {
+                id: true,
+                tipe: true,
+                bobot: true,
+                opsi: { select: { id: true, benar: true } },
+              },
             },
           },
         },
