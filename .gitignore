@@ -49,3 +49,6 @@ next-env.d.ts
 
 # artefak uji end-to-end (screenshot + snapshot relasi — jangan commit)
 .tmp-e2e/
+
+# artefak load test (ringkasan k6 — jangan commit)
+/loadtest/results/
