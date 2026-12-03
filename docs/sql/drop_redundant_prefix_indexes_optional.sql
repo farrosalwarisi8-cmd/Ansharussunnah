@@ -1,0 +1,50 @@
+-- docs/sql/drop_redundant_prefix_indexes_optional.sql
+--
+-- KANDIDAT index yang redundan karena kolom depannya sudah dicakup index lain
+-- (unique/composite). TIDAK dijalankan otomatis oleh migrasi Prisma.
+--
+-- JANGAN jalankan sebelum memverifikasi bahwa index tsb tidak pernah dipakai
+-- untuk scan khusus. Jalankan query verifikasi di bawah di staging, tunggu
+-- minimal 7 hari traffic normal, lalu putuskan.
+--
+-- Verifikasi (jalankan di DB staging/production read-only):
+--   SELECT relname AS tabel, indexrelname AS index, idx_scan, idx_tup_read
+--   FROM pg_stat_user_indexes
+--   WHERE indexrelname IN (
+--     'idx_parent_students_ortu',
+--     'idx_pendaftaran_status',
+--     'idx_absensi_kelas',
+--     'idx_absensi_siswa',
+--     'idx_login_audit_email',
+--     'idx_riwayat_kelas_siswa',
+--     'idx_reset_token_user',
+--     'idx_materi_kelas',
+--     'idx_ujian_kelas',
+--     'idx_ujian_status',
+--     'idx_tugas_kelas',
+--     'idx_nilai_siswa',
+--     'idx_tagihan_siswa',
+--     'idx_tagihan_status',
+--     'idx_notifikasi_user'
+--   )
+--   ORDER BY tabel, index;
+--
+-- Aturan aman: hanya DROP bila idx_scan = 0 (atau sangat kecil) DAN sudah
+-- dipastikan tidak ada query yang bergantung pada index tersebut.
+--
+-- Contoh (jangan jalankan buta):
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_ujian_status";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_tagihan_status";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_absensi_kelas";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_absensi_siswa";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_nilai_siswa";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_tagihan_siswa";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_tugas_kelas";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_materi_kelas";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_ujian_kelas";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_parent_students_ortu";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_pendaftaran_status";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_login_audit_email";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_riwayat_kelas_siswa";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_reset_token_user";
+-- DROP INDEX CONCURRENTLY IF EXISTS "idx_notifikasi_user";
