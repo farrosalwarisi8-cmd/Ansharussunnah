@@ -124,7 +124,7 @@ const nextConfig: NextConfig = {
         key: "Content-Security-Policy",
         value: [
           "default-src 'self'",
-          `script-src 'self' 'unsafe-inline' ${unsafeEval}https://va.vercel-scripts.com`,
+          `script-src 'self' 'unsafe-inline' ${unsafeEval}`,
           "style-src 'self' 'unsafe-inline'",
           "img-src 'self' blob: data: https://*.supabase.co",
           "font-src 'self'",
