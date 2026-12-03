@@ -67,6 +67,12 @@ if (SCENARIO === "dashboard" || SCENARIO === "login") {
   throw new Error(`SCENARIO tidak dikenal: ${SCENARIO}`)
 }
 
+// Threshold khusus skenario action (Server Action mengembalikan HTTP 200 walau
+// hasilnya gagal, jadi http_req_failed saja tidak cukup).
+if (SCENARIO.startsWith("exam_") || SCENARIO === "tugas_submit") {
+  options.thresholds.action_failed = ["rate<0.02"]
+}
+
 let sessionReady = false
 
 function ensureSession() {

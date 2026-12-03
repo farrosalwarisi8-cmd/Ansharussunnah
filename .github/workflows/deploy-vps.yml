@@ -102,7 +102,7 @@ jobs:
           set -euo pipefail
           PORT="${SSH_PORT:-22}"
           ssh -p "$PORT" "$SSH_USER@$SSH_HOST" "mkdir -p '$DEPLOY_PATH/incoming' '$DEPLOY_PATH/shared' '$DEPLOY_PATH/releases'"
-          rsync -az --delete -e "ssh -p $PORT" \
+          rsync -az -e "ssh -p $PORT" \
             release.tar.gz deploy/ecosystem.config.cjs \
             "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/incoming/"
 
