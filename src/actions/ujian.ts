@@ -27,6 +27,7 @@ import { normalizePagination, paginatedResult } from "@/lib/pagination"
 import type { ActionResponse } from "@/types"
 import { Role, StatusUjian, StatusPengerjaan, JenisUjian, Prisma } from "@prisma/client"
 import { toUserFriendlyError } from "@/lib/prisma-error"
+import { cachedJson, invalidateCache } from "@/lib/cache"
 import { isCronAuthorized } from "@/lib/cron-auth"
 import { revalidatePath } from "next/cache"
 
@@ -438,6 +439,7 @@ export async function deleteUjian(ujianId: string): Promise<ActionResponse> {
       if (soal.gambarUrl) await hapusGambarSoalDariStorage(soal.gambarUrl)
     }
 
+    await invalidateCache(`ujian:soal:siswa:${ujianId}`)
     revalidatePath("/dashboard/ujian")
     return { success: true, message: "Ujian berhasil dihapus" }
   } catch (error: unknown) {
@@ -546,6 +548,7 @@ export async function addOrUpdateSoalUjian(
       await hapusGambarSoalDariStorage(existingSoal.gambarUrl)
     }
 
+    await invalidateCache(`ujian:soal:siswa:${ujianId}`)
     revalidatePath(`/dashboard/ujian/buat`)
     return { success: true, message: `Soal nomor ${nomorSoal} berhasil disimpan` }
   } catch (error: unknown) {
@@ -604,6 +607,7 @@ export async function deleteSoalUjian(
       await hapusGambarSoalDariStorage(deletedSoal.gambarUrl)
     }
 
+    await invalidateCache(`ujian:soal:siswa:${ujianId}`)
     revalidatePath(`/dashboard/ujian/buat`)
     return { success: true, message: "Soal berhasil dihapus" }
   } catch (error: unknown) {
@@ -1343,6 +1347,36 @@ export async function getDaftarUjianSiswa(
   }
 }
 
+// Cache soal untuk siswa. Payload sengaja TIDAK memuat field `benar` maupun
+// `kunciEsai` (keamanan). Di-cache per ujian karena satu kelas (mis. 30 siswa)
+// membuka ujian yang sama berdekatan — query soal+opsi jadi 1x per TTL, bukan
+// 30x. TTL pendek (60 dtk) dan diinvalidasi setiap kali soal berubah.
+const SOAL_SISWA_CACHE_TTL_SECONDS = 60
+
+async function getSoalSiswaCached(ujianId: string) {
+  return cachedJson(
+    `ujian:soal:siswa:${ujianId}`,
+    SOAL_SISWA_CACHE_TTL_SECONDS,
+    () =>
+      prisma.soalUjian.findMany({
+        where: { ujianId },
+        orderBy: { nomorSoal: "asc" },
+        select: {
+          id: true,
+          nomorSoal: true,
+          pertanyaan: true,
+          tipe: true,
+          bobot: true,
+          gambarUrl: true,
+          opsi: {
+            select: { id: true, label: true, teks: true },
+            orderBy: { label: "asc" },
+          },
+        },
+      })
+  )
+}
+
 export async function mulaiPengerjaanUjian(
   ujianId: string
 ): Promise<ActionResponse> {
@@ -1357,29 +1391,18 @@ export async function mulaiPengerjaanUjian(
 
     const ujian = await prisma.ujian.findUnique({
       where: { id: ujianId },
-      include: {
-        soal: {
-          orderBy: { nomorSoal: "asc" },
-select: {
-              id: true,
-              nomorSoal: true,
-              pertanyaan: true,
-              tipe: true,
-              bobot: true,
-              gambarUrl: true,
-              // SECURITY: Opsi TIDAK BOLEH memuat field 'benar' ke client siswa!
-              opsi: {
-                select: {
-                  id: true,
-                  label: true,
-                  teks: true,
-                },
-                orderBy: { label: "asc" },
-              },
-            },
-          },
-mataPelajaran: { select: { nama: true, jenisKelamin: true } },
-        },
+      select: {
+        id: true,
+        judul: true,
+        kelasId: true,
+        targetGender: true,
+        status: true,
+        inputManual: true,
+        waktuMulai: true,
+        waktuSelesai: true,
+        durasiMenit: true,
+        mataPelajaran: { select: { nama: true, jenisKelamin: true } },
+      },
     })
 
     if (!ujian) return { success: false, message: "Ujian tidak ditemukan" }
@@ -1470,6 +1493,9 @@ mataPelajaran: { select: { nama: true, jenisKelamin: true } },
     const deadlineFinal =
       deadlineSiswa < ujian.waktuSelesai ? deadlineSiswa : ujian.waktuSelesai
 
+    // Ambil soal dari cache per-ujian (payload aman, tanpa field `benar`).
+    const soalSiswa = await getSoalSiswaCached(ujianId)
+
     return {
       success: true,
       message: "Ujian siap dikerjakan",
@@ -1483,7 +1509,7 @@ mataPelajaran: { select: { nama: true, jenisKelamin: true } },
           waktuMulaiSiswa: pengerjaan.waktuMulai,
           deadlineSelesai: deadlineFinal,
           soal: await Promise.all(
-            ujian.soal.map(async (s) => ({
+            soalSiswa.map(async (s) => ({
               id: s.id,
               nomor: s.nomorSoal,
               tipe: s.tipe,
@@ -1577,6 +1603,8 @@ export async function submitPengerjaanUjian(
       let totalBobotSemuaSoal = 0
       let adaSoalEsai = false
 
+      const dataJawaban: Prisma.JawabanSiswaCreateManyInput[] = []
+
       for (const soal of pengerjaan.ujian.soal) {
         totalBobotSemuaSoal += soal.bobot
         if (soal.tipe === "ESAI") adaSoalEsai = true
@@ -1593,42 +1621,29 @@ export async function submitPengerjaanUjian(
             }
           }
 
-          await tx.jawabanSiswa.upsert({
-            where: {
-              pengerjaanId_soalId: { pengerjaanId: pengerjaan.id, soalId: soal.id },
-            },
-            update: {
-              opsiDipilihId: jwbSiswa?.opsiDipilihId || null,
-              benar: isBenar,
-              nilaiSoal: new Prisma.Decimal(isBenar ? soal.bobot : 0),
-            },
-            create: {
-              pengerjaanId: pengerjaan.id,
-              soalId: soal.id,
-              opsiDipilihId: jwbSiswa?.opsiDipilihId || null,
-              benar: isBenar,
-              nilaiSoal: new Prisma.Decimal(isBenar ? soal.bobot : 0),
-            },
+          dataJawaban.push({
+            pengerjaanId: pengerjaan.id,
+            soalId: soal.id,
+            opsiDipilihId: jwbSiswa?.opsiDipilihId || null,
+            benar: isBenar,
+            nilaiSoal: new Prisma.Decimal(isBenar ? soal.bobot : 0),
           })
         } else if (soal.tipe === "ESAI") {
-          await tx.jawabanSiswa.upsert({
-            where: {
-              pengerjaanId_soalId: { pengerjaanId: pengerjaan.id, soalId: soal.id },
-            },
-            update: {
-              jawabanEsai: jwbSiswa?.jawabanEsai || "",
-              nilaiSoal: null, // Menunggu koreksi guru
-              benar: null,
-            },
-            create: {
-              pengerjaanId: pengerjaan.id,
-              soalId: soal.id,
-              jawabanEsai: jwbSiswa?.jawabanEsai || "",
-              nilaiSoal: null,
-              benar: null,
-            },
+          dataJawaban.push({
+            pengerjaanId: pengerjaan.id,
+            soalId: soal.id,
+            jawabanEsai: jwbSiswa?.jawabanEsai || "",
+            nilaiSoal: null, // Menunggu koreksi guru
+            benar: null,
           })
         }
+      }
+
+      // Simpan snapshot jawaban final dalam 2 query (delete + createMany),
+      // bukan N upsert (30 soal = 30 round-trip DB) di dalam transaksi.
+      await tx.jawabanSiswa.deleteMany({ where: { pengerjaanId: pengerjaan.id } })
+      if (dataJawaban.length > 0) {
+        await tx.jawabanSiswa.createMany({ data: dataJawaban })
       }
 
       // Hitung nilai akhir PG jika tidak ada esai

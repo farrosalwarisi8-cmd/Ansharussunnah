@@ -31,6 +31,8 @@ const {
   mockJawabanUpdate,
   mockJawabanCreate,
   mockJawabanUpsert,
+  mockJawabanDeleteMany,
+  mockJawabanCreateMany,
   mockParentStudentFindFirst,
   mockSiswaFindUnique,
   mockGetClientIp,
@@ -53,6 +55,8 @@ const {
   mockJawabanUpdate: vi.fn(),
   mockJawabanCreate: vi.fn(),
   mockJawabanUpsert: vi.fn(),
+  mockJawabanDeleteMany: vi.fn(),
+  mockJawabanCreateMany: vi.fn(),
   mockParentStudentFindFirst: vi.fn(),
   mockSiswaFindUnique: vi.fn(),
   mockGetClientIp: vi.fn(),
@@ -68,6 +72,8 @@ const tx = {
     update: mockJawabanUpdate,
     create: mockJawabanCreate,
     upsert: mockJawabanUpsert,
+    deleteMany: mockJawabanDeleteMany,
+    createMany: mockJawabanCreateMany,
   },
   pengerjaanUjian: {
     findMany: mockPengerjaanFindMany,
@@ -98,6 +104,8 @@ vi.mock("@/lib/prisma", () => ({
       update: mockJawabanUpdate,
       create: mockJawabanCreate,
       upsert: mockJawabanUpsert,
+      deleteMany: mockJawabanDeleteMany,
+      createMany: mockJawabanCreateMany,
     },
     parentStudent: {
       findFirst: mockParentStudentFindFirst,
@@ -357,7 +365,8 @@ describe("submitPengerjaanUjian — grading PG + submitTerlambat", () => {
       status: StatusPengerjaan.DINILAI,
       nilaiTotal: new Prisma.Decimal("100.00"),
     })
-    mockJawabanUpsert.mockResolvedValue({})
+    mockJawabanDeleteMany.mockResolvedValue({ count: 0 })
+    mockJawabanCreateMany.mockResolvedValue({ count: 1 })
     jalankanTransaction()
   })
 
@@ -369,7 +378,12 @@ describe("submitPengerjaanUjian — grading PG + submitTerlambat", () => {
 
     expect(result.success).toBe(true)
     expect((result.data as { submitTerlambat?: boolean }).submitTerlambat).toBe(false)
-    expect(mockJawabanUpsert).toHaveBeenCalled()
+    expect(mockJawabanDeleteMany).toHaveBeenCalledWith({
+      where: { pengerjaanId: "p1" },
+    })
+    const dataJawaban = callArg<{ data: unknown[] }>(mockJawabanCreateMany).data
+    expect(dataJawaban).toHaveLength(1)
+    expect(mockJawabanUpsert).not.toHaveBeenCalled()
     const data = callArg<{ data: SubmitUpdateData }>(mockPengerjaanUpdate).data
     expect(data.status).toBe(StatusPengerjaan.DINILAI)
     expect(data.submitTerlambat).toBe(false)
