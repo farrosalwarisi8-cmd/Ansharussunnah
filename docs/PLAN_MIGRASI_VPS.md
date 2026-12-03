@@ -22,7 +22,7 @@ Terakhir diperbarui: 2026-12-03
 | Deployment | Vercel | PM2 2 instance + Nginx + GH Actions | `deploy/`, `.github/workflows/deploy-vps.yml` |
 | Backup | tidak ada | `pg_dump` + rclone + uji restore | `deploy/backup/` |
 
-Tes: **936 lulus / 65 file** (`npm test`), `npx tsc --noEmit` bersih,
+Tes: **939 lulus / 66 file** (`npm test`), `npx tsc --noEmit` bersih,
 `npx prisma validate` valid.
 
 ---
@@ -194,6 +194,7 @@ baseline aplikasi. Jangan dipakai untuk membandingkan VPS.
 6. `chore(csp): hapus allowlist va.vercel-scripts (tidak dipakai)`
 7. `docs(vps): rencana migrasi, load test, konfigurasi deploy & backup`
 8. `fix(deploy): parser env tanpa dotenv agar config PM2 portabel`
+9. `test(ujian): verifikasi cache soal tanpa bocor kunci jawaban`
 
 **Tes yang diubah/ditambah:**
 
@@ -201,9 +202,12 @@ baseline aplikasi. Jangan dipakai untuk membandingkan VPS.
   URL tak valid, parameter URL menang.
 - `src/actions/ujian-pengerjaan.test.ts`: submit sekarang diuji memakai
   `deleteMany` + `createMany` (bukan `upsert`), termasuk panjang data.
+- `src/actions/ujian-mulai-cache.test.ts` (3 tes): soal diambil via `cachedJson`
+  dengan key `ujian:soal:siswa:<id>`; `select` tidak memuat `benar`/`kunciEsai`;
+  dua kali mulai ujian hanya menembak DB soal sekali.
 - `src/actions/upload-dokumen.test.ts`: disesuaikan dengan penghapusan foto.
 
-Perintah verifikasi: `npm test` → 936 lulus; `npx tsc --noEmit` → bersih;
+Perintah verifikasi: `npm test` → 939 lulus; `npx tsc --noEmit` → bersih;
 `npx prisma validate` → valid.
 
 ---
