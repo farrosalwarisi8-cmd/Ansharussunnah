@@ -124,7 +124,6 @@ model Siswa {
   user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   tagihanSiswa      TagihanSiswa[]
 
-  @@index([kelasId])
   @@index([kelasId], map: "idx_siswas_kelas")
   @@index([pendaftaranId], map: "idx_siswas_pendaftaran")
   @@index([userId], map: "idx_siswas_user")
@@ -158,7 +157,6 @@ model ParentStudent {
   siswa      Siswa    @relation(fields: [siswaId], references: [id], onDelete: Cascade)
 
   @@unique([orangTuaId, siswaId])
-  @@index([siswaId])
   @@index([orangTuaId], map: "idx_parent_students_ortu")
   @@index([siswaId], map: "idx_parent_students_siswa")
   @@map("parent_students")
@@ -183,7 +181,6 @@ model MataPelajaran {
   ujian        Ujian[]
   absensi      Absensi[]
 
-  @@index([jenjangId])
   @@index([jenjangId], map: "idx_mapel_jenjang")
   @@map("mata_pelajarans")
 }
@@ -248,7 +245,6 @@ model Kelas {
   ujian                   Ujian[]
 
   @@unique([nama, jenjangId])
-  @@index([jenjangId])
   @@index([jenjangId], map: "idx_kelas_jenjang")
   @@index([waliKelasId], map: "idx_kelas_wali")
   @@map("kelas")
@@ -291,8 +287,6 @@ model GuruKelas {
   mataPelajaran   MataPelajaran @relation(fields: [mataPelajaranId], references: [id], onDelete: Cascade)
 
   @@unique([guruId, kelasId, mataPelajaranId])
-  @@index([kelasId])
-  @@index([guruId])
   @@index([guruId], map: "idx_guru_kelas_guru")
   @@index([kelasId], map: "idx_guru_kelas_kelas")
   @@index([mataPelajaranId], map: "idx_guru_kelas_mapel")
@@ -476,7 +470,6 @@ model Pendaftaran {
   siswa                                 Siswa?
   otpVerifikasiEmail                    OtpVerifikasiEmail[]
 
-  @@index([status])
   @@index([createdAt(sort: Desc)], map: "idx_pendaftaran_created")
   @@index([jenjangTujuanId], map: "idx_pendaftaran_jenjang")
   @@index([status], map: "idx_pendaftaran_status")
@@ -601,7 +594,6 @@ model PasswordResetToken {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, digunakan])
-  @@index([expiredAt])
   @@index([expiredAt], map: "idx_reset_token_expired")
   @@index([userId], map: "idx_reset_token_user")
   @@map("password_reset_tokens")
@@ -626,7 +618,6 @@ model MateriPembelajaran {
   periodeAjaran   PeriodeAjaran @relation(fields: [periodeAjaranId], references: [id])
 
   @@index([kelasId, mataPelajaranId])
-  @@index([periodeAjaranId])
   @@index([kelasId], map: "idx_materi_kelas")
   @@index([mataPelajaranId], map: "idx_materi_mapel")
   @@index([periodeAjaranId], map: "idx_materi_periode")
@@ -663,7 +654,6 @@ model Ujian {
 
   @@unique([kelasId, mataPelajaranId, periodeAjaranId, nomorUjian], map: "uq_ujian_nomor")
   @@index([kelasId, status])
-  @@index([periodeAjaranId])
   @@index([kelasId], map: "idx_ujian_kelas")
   @@index([mataPelajaranId], map: "idx_ujian_mapel")
   @@index([periodeAjaranId], map: "idx_ujian_periode")
@@ -689,7 +679,6 @@ model SoalUjian {
   ujian        Ujian          @relation(fields: [ujianId], references: [id], onDelete: Cascade)
 
   @@unique([ujianId, nomorSoal])
-  @@index([ujianId])
   @@index([ujianId], map: "idx_soal_ujian")
   @@map("soal_ujians")
 }
@@ -703,7 +692,6 @@ model OpsiJawaban {
   soal   SoalUjian @relation(fields: [soalId], references: [id], onDelete: Cascade)
 
   @@unique([soalId, label])
-  @@index([soalId])
   @@index([soalId], map: "idx_opsi_soal")
   @@map("opsi_jawabans")
 }
@@ -728,8 +716,6 @@ model PengerjaanUjian {
   ujian           Ujian            @relation(fields: [ujianId], references: [id], onDelete: Cascade)
 
   @@unique([ujianId, siswaId])
-  @@index([siswaId])
-  @@index([status])
   @@index([dinilaiOlehId])
   @@index([siswaId], map: "idx_pengerjaan_siswa")
   @@index([status], map: "idx_pengerjaan_status")
@@ -755,8 +741,6 @@ model JawabanSiswa {
   soal           SoalUjian       @relation(fields: [soalId], references: [id])
 
   @@unique([pengerjaanId, soalId])
-  @@index([pengerjaanId])
-  @@index([soalId])
   @@index([pengerjaanId], map: "idx_jawaban_pengerjaan")
   @@index([soalId], map: "idx_jawaban_soal")
   @@map("jawaban_siswas")
@@ -817,7 +801,6 @@ model PengumpulanTugas {
 
   @@unique([tugasId, siswaId])
   @@index([tugasId, status])
-  @@index([siswaId])
   @@index([siswaId], map: "idx_pengumpulan_siswa")
   @@index([status], map: "idx_pengumpulan_status")
   @@index([siswaId, status], map: "idx_pengumpulan_siswa_status")
@@ -869,7 +852,6 @@ model Absensi {
   // mengurutkan/menjangkau berdasarkan tanggal.
   @@index([siswaId, periodeAjaranId, tanggal], map: "idx_absensi_siswa_periode_tanggal")
   @@index([mataPelajaranId], map: "idx_absensi_mapel")
-  @@index([periodeAjaranId])
   @@index([kelasId], map: "idx_absensi_kelas")
   @@index([periodeAjaranId], map: "idx_absensi_periode")
   @@index([siswaId], map: "idx_absensi_siswa")
@@ -1023,8 +1005,6 @@ model PembayaranSiswa {
   tagihan            TagihanSiswa     @relation(fields: [tagihanId], references: [id], onDelete: Cascade)
 
   @@unique([tagihanId, idempotencyKey], map: "uq_pembayaran_tagihan_idempotency")
-  @@index([tagihanId])
-  @@index([tanggalBayar])
   @@index([statusPembayaran], map: "idx_pembayaran_status")
   @@index([tagihanId], map: "idx_pembayaran_tagihan")
   @@index([tanggalBayar(sort: Desc)], map: "idx_pembayaran_tanggal")
@@ -1103,8 +1083,6 @@ model TransaksiKeuangan {
   kategori         KategoriTransaksi @relation(fields: [kategoriId], references: [id])
 
   @@index([tipe, status])
-  @@index([tanggal])
-  @@index([kategoriId])
   @@index([kategoriId], map: "idx_transaksi_kategori")
   @@index([status], map: "idx_transaksi_status")
   @@index([tanggal(sort: Desc)], map: "idx_transaksi_tanggal")
@@ -1126,7 +1104,6 @@ model LoginAudit {
   @@index([email, createdAt])
   @@index([ip, createdAt])
   @@index([status, createdAt])
-  @@index([createdAt])
   @@index([createdAt(sort: Desc)], map: "idx_login_audit_created")
   @@index([email], map: "idx_login_audit_email")
   @@map("login_audits")
@@ -1146,7 +1123,6 @@ model RiwayatKelasSiswa {
 
   @@unique([siswaId, periodeAjaranId])
   @@index([kelasId])
-  @@index([periodeAjaranId])
   @@index([periodeAjaranId], map: "idx_riwayat_kelas_periode")
   @@index([siswaId], map: "idx_riwayat_kelas_siswa")
   @@map("riwayat_kelas_siswas")
