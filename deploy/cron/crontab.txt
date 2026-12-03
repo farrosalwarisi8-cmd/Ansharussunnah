@@ -1,0 +1,23 @@
+# deploy/cron/crontab.txt
+#
+# Salin ke /etc/cron.d/ansharussunnah (TANPA ekstensi titik di nama file).
+# Format /etc/cron.d memakai kolom user (root) setelah jadwal.
+#
+# Konversi dari vercel.json (UTC) ke Asia/Jakarta (UTC+7):
+#   spp              "0 1 1 * *"   -> 08:00 WIB tanggal 1
+#   tutup-ujian      "0 1 * * *"   -> 08:00 WIB harian
+#   bersihkan-token  "30 2 * * *"  -> 09:30 WIB harian
+#   proses-email-outbox: tidak ada di vercel.json; jalankan tiap 2 menit
+#
+# PENTING: set zona waktu server ke Asia/Jakarta agar jadwal konsisten:
+#   timedatectl set-timezone Asia/Jakarta
+# CRON_TZ di bawah juga menegaskan zona untuk cron yang mendukungnya.
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CRON_TZ=Asia/Jakarta
+
+0 8 1 * *   root  /opt/ansharussunnah/cron/ansharussunnah-cron.sh spp             >> /var/log/ansharussunnah/cron.log 2>&1
+0 8 * * *   root  /opt/ansharussunnah/cron/ansharussunnah-cron.sh tutup-ujian     >> /var/log/ansharussunnah/cron.log 2>&1
+30 9 * * *  root  /opt/ansharussunnah/cron/ansharussunnah-cron.sh bersihkan-token >> /var/log/ansharussunnah/cron.log 2>&1
+*/2 * * * * root  /opt/ansharussunnah/cron/ansharussunnah-cron.sh email-outbox    >> /var/log/ansharussunnah/cron.log 2>&1

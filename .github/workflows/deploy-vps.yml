@@ -1,0 +1,155 @@
+name: Deploy ke VPS
+
+# Build di CI, unggah output standalone, lalu `pm2 reload` (zero-downtime).
+# Migrasi database TIDAK dijalankan otomatis oleh workflow ini — lihat
+# docs/PLAN_MIGRASI_VPS.md (prosedur manual + staging lebih dulu).
+
+on:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (output standalone)
+        env:
+          # Build TIDAK boleh memakai database production.
+          # Isi BUILD_DATABASE_URL/BUILD_DIRECT_URL dengan staging atau read-only.
+          DATABASE_URL: ${{ secrets.BUILD_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.BUILD_DIRECT_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_APP_URL: ${{ secrets.NEXT_PUBLIC_APP_URL }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: npm run build
+
+      - name: Susun artefak standalone
+        run: |
+          set -euo pipefail
+          rm -rf artifact && mkdir -p artifact/app
+          # Isi .next/standalone (server.js + node_modules hasil tracing)
+          cp -a .next/standalone/. artifact/app/
+          # Aset statis & publik HARUS ikut di dalam folder standalone.
+          mkdir -p artifact/app/.next
+          cp -a .next/static artifact/app/.next/static
+          cp -a public artifact/app/public
+          cp -a prisma artifact/app/prisma
+          # Next tracing kadang melewatkan binary Prisma/sharp. Salin eksplisit
+          # agar runtime standalone tidak gagal saat query / optimasi gambar.
+          mkdir -p artifact/app/node_modules
+          rm -rf artifact/app/node_modules/.prisma artifact/app/node_modules/@prisma/client
+          cp -a node_modules/.prisma artifact/app/node_modules/.prisma
+          cp -a node_modules/@prisma/client artifact/app/node_modules/@prisma/client
+          if [ -d node_modules/sharp ]; then
+            rm -rf artifact/app/node_modules/sharp
+            cp -a node_modules/sharp artifact/app/node_modules/sharp
+          fi
+          if [ -d node_modules/@img ]; then
+            rm -rf artifact/app/node_modules/@img
+            cp -a node_modules/@img artifact/app/node_modules/@img
+          fi
+          tar -czf release.tar.gz -C artifact app
+
+      - name: Siapkan SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          if [ -n "${SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "${SSH_PORT:-22}" -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Upload artefak
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          PORT="${SSH_PORT:-22}"
+          ssh -p "$PORT" "$SSH_USER@$SSH_HOST" "mkdir -p '$DEPLOY_PATH/incoming' '$DEPLOY_PATH/shared' '$DEPLOY_PATH/releases'"
+          rsync -az --delete -e "ssh -p $PORT" \
+            release.tar.gz deploy/ecosystem.config.cjs \
+            "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/incoming/"
+
+      - name: Aktifkan rilis (pm2 reload)
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          PORT="${SSH_PORT:-22}"
+          ssh -p "$PORT" "$SSH_USER@$SSH_HOST" \
+            "DEPLOY_PATH='$DEPLOY_PATH' SHA='$SHA' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "$DEPLOY_PATH"
+
+          install -m 0644 incoming/ecosystem.config.cjs shared/ecosystem.config.cjs
+
+          # Ekstrak rilis baru (idempoten bila job diulang).
+          if [ ! -d "releases/$SHA" ]; then
+            mkdir -p "releases/$SHA"
+            tar -xzf incoming/release.tar.gz -C "releases/$SHA" --strip-components=1
+          fi
+
+          # Atomik: tukar symlink, lalu reload.
+          ln -sfn "releases/$SHA" current
+
+          export APP_DIR="$DEPLOY_PATH/current"
+          pm2 startOrReload shared/ecosystem.config.cjs --update-env
+          pm2 save
+
+          # Health check: DB harus terhubung.
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 3 http://127.0.0.1:3000/api/auth/health >/dev/null; then
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "Health check gagal setelah reload" >&2
+            exit 1
+          fi
+
+          # Simpan 5 rilis terakhir.
+          ls -1dt releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf
+          REMOTE

@@ -1,0 +1,15 @@
+# Normalisasi line ending agar skrip shell/konfigurasi deploy tetap valid di Linux.
+* text=auto
+
+*.sh            text eol=lf
+deploy/**       text eol=lf
+loadtest/**     text eol=lf
+.github/workflows/*.yml text eol=lf
+
+# File biner jangan dinormalisasi.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.pdf binary
