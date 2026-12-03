@@ -193,6 +193,7 @@ baseline aplikasi. Jangan dipakai untuk membandingkan VPS.
 5. `perf(ujian): select kolom minimal saat grading submit`
 6. `chore(csp): hapus allowlist va.vercel-scripts (tidak dipakai)`
 7. `docs(vps): rencana migrasi, load test, konfigurasi deploy & backup`
+8. `fix(deploy): parser env tanpa dotenv agar config PM2 portabel`
 
 **Tes yang diubah/ditambah:**
 
