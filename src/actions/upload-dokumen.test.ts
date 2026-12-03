@@ -201,7 +201,7 @@ describe("uploadDokumenPendaftaran — Validasi Input", () => {
     mockPendaftaranFindUnique.mockResolvedValue(null);
 
     const result = await uploadDokumenPendaftaran(
-      makeFormData({ foto: makeFile("foto.png", "image/png") }),
+      makeFormData({ kartuKeluarga: makeFile("foto.png", "image/png") }),
     );
 
     expect(result.success).toBe(false);
@@ -210,7 +210,7 @@ describe("uploadDokumenPendaftaran — Validasi Input", () => {
   });
 
   it("harus menolak tanpa token akses (IDOR tulis)", async () => {
-    const fd = makeFormData({ foto: makeFile("foto.png", "image/png") });
+    const fd = makeFormData({ kartuKeluarga: makeFile("foto.png", "image/png") });
     fd.delete("tokenAkses");
 
     const result = await uploadDokumenPendaftaran(fd);
@@ -223,7 +223,7 @@ describe("uploadDokumenPendaftaran — Validasi Input", () => {
   it("harus menolak token akses yang salah walaupun nomor benar", async () => {
     const result = await uploadDokumenPendaftaran(
       makeFormData({
-        foto: makeFile("foto.png", "image/png"),
+        kartuKeluarga: makeFile("foto.png", "image/png"),
         tokenAkses: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       }),
     );
@@ -236,7 +236,7 @@ describe("uploadDokumenPendaftaran — Validasi Input", () => {
   it("harus menolak token akses yang bentuknya tidak valid", async () => {
     const result = await uploadDokumenPendaftaran(
       makeFormData({
-        foto: makeFile("foto.png", "image/png"),
+        kartuKeluarga: makeFile("foto.png", "image/png"),
         tokenAkses: "cnbc://token-snippet",
       }),
     );
@@ -250,7 +250,7 @@ describe("uploadDokumenPendaftaran — Validasi Input", () => {
     mockRateLimitAsync.mockResolvedValue({ success: false });
 
     const result = await uploadDokumenPendaftaran(
-      makeFormData({ foto: makeFile("foto.jpg", "image/jpeg") }),
+      makeFormData({ kartuKeluarga: makeFile("foto.jpg", "image/jpeg") }),
     );
 
     expect(result.success).toBe(false);
@@ -292,12 +292,11 @@ describe("uploadDokumenPendaftaran — Kasus Sukses", () => {
       makeFormData({
         kartuKeluarga: makeFile("kk.jpg", "image/jpeg"),
         akteLahir: makeFile("akte.pdf", "application/pdf"),
-        foto: makeFile("foto.png", "image/png"),
       }),
     );
 
     expect(result.success).toBe(true);
-    expect(mockStorageUpload).toHaveBeenCalledTimes(3);
+    expect(mockStorageUpload).toHaveBeenCalledTimes(2);
   });
 
   it("harus menghapus dokumen lama yang diganti secara best-effort", async () => {
@@ -315,7 +314,7 @@ describe("uploadDokumenPendaftaran — Kasus Sukses", () => {
 
   it("tidak menghapus dokumen apa pun jika tidak ada yang diganti", async () => {
     const result = await uploadDokumenPendaftaran(
-      makeFormData({ foto: makeFile("foto.png", "image/png") }),
+      makeFormData({ kartuKeluarga: makeFile("foto.png", "image/png") }),
     );
 
     expect(result.success).toBe(true);
@@ -409,7 +408,7 @@ describe("uploadDokumenPendaftaran — Status & Masa Berlaku Token", () => {
 
     const result = await uploadDokumenPendaftaran(
       makeFormData({
-        foto: makeFile("foto.png", "image/png"),
+        kartuKeluarga: makeFile("foto.png", "image/png"),
         tokenAkses: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       }),
     );

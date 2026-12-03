@@ -27,7 +27,6 @@ export default async function UploadDokumenPage({
       tokenAksesExpiraAt: true,
       dokKartuKeluarga: true,
       dokAkteLahir: true,
-      dokFoto: true,
     },
   });
 
@@ -96,7 +95,6 @@ export default async function UploadDokumenPage({
             sudahAda={{
               kartuKeluarga: Boolean(pendaftaran.dokKartuKeluarga),
               akteLahir: Boolean(pendaftaran.dokAkteLahir),
-              foto: Boolean(pendaftaran.dokFoto),
             }}
           />
         ) : (

@@ -36,11 +36,6 @@ const DOKUMEN_MAP = [
     kolom: "dokAkteLahir",
     label: "Akta Kelahiran",
   },
-  {
-    field: "foto",
-    kolom: "dokFoto",
-    label: "Pas Foto 3x4",
-  },
 ] as const
 
 function normalizeNomor(nomor: string): string {
@@ -48,7 +43,7 @@ function normalizeNomor(nomor: string): string {
 }
 
 /**
- * Unggah dokumen pendukung (KK, Akta Lahir, Pas Foto) PENDAFTARAN setelah
+ * Unggah dokumen pendukung (KK, Akta Lahir) PENDAFTARAN setelah
  * formulir awal disubmit — berguna untuk melengkapi berkas yang opsional
  * saat mendaftar.
  *

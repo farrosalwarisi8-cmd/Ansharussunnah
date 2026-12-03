@@ -19,7 +19,6 @@ interface UploadDokumenFormProps {
   sudahAda: {
     kartuKeluarga: boolean
     akteLahir: boolean
-    foto: boolean
   }
 }
 
@@ -29,7 +28,6 @@ export function UploadDokumenForm({
 }: UploadDokumenFormProps) {
   const [filesKK, setFilesKK] = React.useState<File[]>([])
   const [filesAkte, setFilesAkte] = React.useState<File[]>([])
-  const [filesFoto, setFilesFoto] = React.useState<File[]>([])
   const [tokenAkses, setTokenAksesState] = React.useState("")
   const [isUploading, setIsUploading] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -51,11 +49,7 @@ export function UploadDokumenForm({
   }
 
   const handleUpload = async () => {
-    if (
-      filesKK.length === 0 &&
-      filesAkte.length === 0 &&
-      filesFoto.length === 0
-    ) {
+    if (filesKK.length === 0 && filesAkte.length === 0) {
       setError("Pilih minimal satu berkas untuk diunggah")
       return
     }
@@ -74,7 +68,6 @@ export function UploadDokumenForm({
     const terpilih = [
       { label: "Kartu Keluarga (KK)", file: filesKK[0] },
       { label: "Akta Kelahiran", file: filesAkte[0] },
-      { label: "Pas Foto 3x4", file: filesFoto[0] },
     ].filter((e): e is { label: string; file: File } => Boolean(e.file))
     const totalMB =
       terpilih.reduce((acc, e) => acc + e.file.size, 0) / 1024 / 1024
@@ -98,7 +91,6 @@ export function UploadDokumenForm({
       formData.append("tokenAkses", tokenAkses)
       if (filesKK.length > 0) formData.append("kartuKeluarga", filesKK[0])
       if (filesAkte.length > 0) formData.append("akteLahir", filesAkte[0])
-      if (filesFoto.length > 0) formData.append("foto", filesFoto[0])
 
       const result = await uploadDokumenPendaftaran(formData)
 
@@ -106,7 +98,6 @@ export function UploadDokumenForm({
         setSuccess(true)
         setFilesKK([])
         setFilesAkte([])
-        setFilesFoto([])
         // Status "sudah diupload" di form ini berasal dari server component
         // (props sudahAda). Refresh supaya prop terbaru terpakai saat pengguna
         // kembali ke form — tanpa ini indikator tetap "opsional" walau berkas
@@ -209,16 +200,6 @@ export function UploadDokumenForm({
           files={filesAkte}
           onFilesChange={setFilesAkte}
           accept="image/*,.pdf"
-          status={isUploading ? "uploading" : "idle"}
-          disabled={isUploading}
-        />
-        <FileUpload
-          label="Pas Foto 3x4"
-          description="opsional, bisa diupload nanti"
-          uploaded={sudahAda.foto}
-          files={filesFoto}
-          onFilesChange={setFilesFoto}
-          accept="image/*"
           status={isUploading ? "uploading" : "idle"}
           disabled={isUploading}
         />

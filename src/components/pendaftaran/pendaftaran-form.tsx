@@ -272,7 +272,6 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
 
   const [filesKK, setFilesKK] = React.useState<File[]>([])
   const [filesAkte, setFilesAkte] = React.useState<File[]>([])
-  const [filesFoto, setFilesFoto] = React.useState<File[]>([])
 
   // ===================== DRAFT OTOMATIS (hybrid) =====================
   // Lapisan 1: localStorage (segera, debounce 800 ms).
@@ -427,7 +426,6 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
     const fileMeta: LocalDraft["fileMeta"] = {
       kartuKeluarga: filesKK[0] ? { nama: filesKK[0].name, ukuran: filesKK[0].size } : null,
       akteLahir: filesAkte[0] ? { nama: filesAkte[0].name, ukuran: filesAkte[0].size } : null,
-      foto: filesFoto[0] ? { nama: filesFoto[0].name, ukuran: filesFoto[0].size } : null,
     }
 
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
@@ -481,7 +479,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     }
-  }, [watchAll, currentStep, filesKK, filesAkte, filesFoto, draftResumeToken])
+  }, [watchAll, currentStep, filesKK, filesAkte, draftResumeToken])
 
   /**
    * Buat draft server HANYA kalau belum ada. Beberapa debounce bisa menyalakan
@@ -756,7 +754,6 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
 
       let dokKKPath = ""
       let dokAktePath = ""
-      let dokFotoPath = ""
 
       if (filesKK.length > 0) {
         const result = await uploadFileToStorage(
@@ -790,22 +787,6 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
         uploadedPaths.push(result.path)
       }
 
-      if (filesFoto.length > 0) {
-        const result = await uploadFileToStorage(
-          "dokumen-pendaftaran",
-          tempFolder,
-          filesFoto[0]
-        )
-        if (result.error) {
-          setServerError(result.error)
-          setIsSubmitting(false)
-          await cleanupUploadedFiles()
-          return
-        }
-        dokFotoPath = result.path
-        uploadedPaths.push(result.path)
-      }
-
       const formData = new FormData()
       Object.entries(data).forEach(([key, value]) => {
         if (value !== undefined && value !== null && value !== "") {
@@ -815,7 +796,6 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
 
       if (dokKKPath) formData.append("dokKartuKeluarga", dokKKPath)
       if (dokAktePath) formData.append("dokAkteLahir", dokAktePath)
-      if (dokFotoPath) formData.append("dokFoto", dokFotoPath)
 
       // Idempotensi finalisasi: draftToken membuat submit ganda / retry
       // mengembalikan nomor yang sama, bukan membuat pendaftaran kedua.
@@ -1753,13 +1733,6 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
               files={filesAkte}
               onFilesChange={setFilesAkte}
               accept="image/*,.pdf"
-            />
-            <FileUpload
-              label="Pas Foto 3x4"
-              description="opsional, bisa diupload nanti"
-              files={filesFoto}
-              onFilesChange={setFilesFoto}
-              accept="image/*"
             />
           </CardContent>
         </Card>
