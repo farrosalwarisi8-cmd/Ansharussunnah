@@ -22,7 +22,9 @@ export type StatusBerkas = {
   foto: boolean
   // Jumlah dokumen tambahan (bukan path-nya).
   lainnya: number
-  // 0–3: berapa berkas utama (KK/akta/foto) yang sudah tersedia.
+  // 0–2: berapa berkas utama (KK/akta) yang sudah tersedia.
+  // Pas foto tidak lagi jadi syarat kelengkapan (input pas foto dihapus dari
+  // alur pendaftaran); field `foto` tetap ditampilkan untuk berkas lama.
   jumlahLengkap: number
 }
 
@@ -53,7 +55,7 @@ export function hitungStatusBerkas(dokumen: {
     akteLahir,
     foto,
     lainnya,
-    jumlahLengkap: [kartuKeluarga, akteLahir, foto].filter(Boolean).length,
+    jumlahLengkap: [kartuKeluarga, akteLahir].filter(Boolean).length,
   }
 }
 

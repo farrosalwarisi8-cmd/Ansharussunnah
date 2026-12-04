@@ -192,8 +192,9 @@ export async function getPendaftaranRincianStatus(): Promise<
             { dokKartuKeluarga: "" },
             { dokAkteLahir: null },
             { dokAkteLahir: "" },
-            { dokFoto: null },
-            { dokFoto: "" },
+            // Pas foto tidak lagi jadi syarat kelengkapan berkas utama —
+            // input pas foto sudah dihapus dari alur pendaftaran. Kolom
+            // dokFoto tetap ada (nullable, legacy) tapi tidak memblokir.
           ],
         },
       });
@@ -372,7 +373,9 @@ export async function kirimPengingatPendaftaranTertahan(
     }
     if (!pendaftaran.dokKartuKeluarga) belumLengkap.push("Kartu Keluarga (KK)");
     if (!pendaftaran.dokAkteLahir) belumLengkap.push("Akte Kelahiran");
-    if (!pendaftaran.dokFoto) belumLengkap.push("Pas foto");
+    // Pas foto tidak lagi jadi syarat kelengkapan berkas utama, jadi tidak
+    // dimasukkan ke daftar kekurangan untuk pengingat pendaftaran.
+
 
     if (belumLengkap.length === 0) {
       return {

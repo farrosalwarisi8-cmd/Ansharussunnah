@@ -270,9 +270,6 @@ export default async function SuksesPage({ searchParams }: SuksesPageProps) {
                   <li className={statusBerkas.akteLahir ? "text-emerald-700" : "text-amber-700"}>
                     {statusBerkas.akteLahir ? "\u2714" : "\u25CF"} Akta Kelahiran — {statusBerkas.akteLahir ? "sudah diunggah" : "belum diunggah"}
                   </li>
-                  <li className={statusBerkas.foto ? "text-emerald-700" : "text-amber-700"}>
-                    {statusBerkas.foto ? "\u2714" : "\u25CF"} Pas Foto 3x4 — {statusBerkas.foto ? "sudah diunggah" : "belum diunggah"}
-                  </li>
                 </ul>
                 {sudahDiterima ? (
                   <p className="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-lg p-3">
@@ -283,7 +280,7 @@ export default async function SuksesPage({ searchParams }: SuksesPageProps) {
                   <>
                     <p className="text-sm text-gray-500">
                       Berkas dapat dilengkapi melalui halaman upload pendaftaran
-                      selama status masih mengizinkan ({statusBerkas.jumlahLengkap} dari 3 berkas utama tersedia).
+                      selama status masih mengizinkan ({statusBerkas.jumlahLengkap} dari 2 berkas utama tersedia).
                     </p>
                     <Link
                       href={`/pendaftaran/${pendaftaran.nomorPendaftaran}/upload-dokumen`}

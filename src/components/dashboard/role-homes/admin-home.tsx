@@ -350,8 +350,8 @@ export function AdminDashboardHome() {
                         Berkas belum lengkap: {pendaftar.berkasBelumLengkap} pendaftar
                       </p>
                       <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
-                        Pendaftar yang sedang menunggu dengan KK, akta lahir, atau
-                        pas foto belum lengkap.
+                        Pendaftar yang sedang menunggu dengan KK atau akta lahir
+                        belum lengkap.
                       </p>
                     </div>
                     <Button asChild size="sm" className="shrink-0">

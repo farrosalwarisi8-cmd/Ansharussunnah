@@ -1209,7 +1209,6 @@ export default function VerifikasiPendaftaranPage() {
                       [
                         ["kartuKeluarga", statusBerkas.kartuKeluarga],
                         ["akteLahir", statusBerkas.akteLahir],
-                        ["foto", statusBerkas.foto],
                       ] as const
                     ).map(([key, ada]) => (
                       <li

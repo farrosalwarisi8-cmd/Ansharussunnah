@@ -75,7 +75,7 @@ describe("GET /api/cek-pendaftaran", () => {
       akteLahir: false,
       foto: true,
       lainnya: 1,
-      jumlahLengkap: 2,
+      jumlahLengkap: 1,
     });
   });
 

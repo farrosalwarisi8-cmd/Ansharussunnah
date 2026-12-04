@@ -209,7 +209,7 @@ export default function BerkasOrangTuaPage() {
               <p>
                 {jumlahLengkap === 0
                   ? "Belum ada berkas sama sekali. Silakan unggah minimal Kartu Keluarga dan Akta Kelahiran agar proses verfikasinya tidak tertunda."
-                  : `${statusBerkas?.jumlahLengkap ?? 0} dari 3 berkas utama sudah tersimpan${statusBerkas?.lainnya ? `, ditambah ${statusBerkas.lainnya} dokumen tambahan` : ""}. Pastikan semua berkas terbaca jelas dan tidak terpotong.`}
+                  : `${statusBerkas?.jumlahLengkap ?? 0} dari 2 berkas utama sudah tersimpan${statusBerkas?.lainnya ? `, ditambah ${statusBerkas.lainnya} dokumen tambahan` : ""}. Pastikan semua berkas terbaca jelas dan tidak terpotong.`}
               </p>
             </div>
           )}

@@ -240,7 +240,7 @@ export default function CekPendaftaranPage() {
                       {typeof result.data.dokumen.jumlahLengkap === "number" && (
                         <span className="font-normal text-slate-500">
                           {" "}
-                          — {result.data.dokumen.jumlahLengkap} dari 3 berkas utama
+                          — {result.data.dokumen.jumlahLengkap} dari 2 berkas utama
                           sudah tercatat
                         </span>
                       )}
@@ -253,10 +253,6 @@ export default function CekPendaftaranPage() {
                       <DokumenStatusItem
                         label="Akta Kelahiran"
                         sudah={result.data.dokumen.akteLahir}
-                      />
-                      <DokumenStatusItem
-                        label="Pas Foto 3x4"
-                        sudah={result.data.dokumen.foto}
                       />
                     </ul>
                     {result.data.dokumen.lainnya > 0 && (

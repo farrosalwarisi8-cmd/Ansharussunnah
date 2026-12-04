@@ -8,7 +8,7 @@ import { describe, it, expect } from "vitest"
 import { hitungStatusBerkas } from "@/lib/status-berkas"
 
 describe("hitungStatusBerkas", () => {
-  it("record lengkap: semua true dan jumlah 3", () => {
+  it("record lengkap: KK & akta true dan jumlah 2", () => {
     const hasil = hitungStatusBerkas({
       dokKartuKeluarga: "dokumen-pendaftaran/pendaftaran/p1/kk.jpg",
       dokAkteLahir: "dokumen-pendaftaran/pendaftaran/p1/akte.pdf",
@@ -21,7 +21,7 @@ describe("hitungStatusBerkas", () => {
       akteLahir: true,
       foto: true,
       lainnya: 1,
-      jumlahLengkap: 3,
+      jumlahLengkap: 2,
     })
   })
 
@@ -53,7 +53,7 @@ describe("hitungStatusBerkas", () => {
     expect(hasil.kartuKeluarga).toBe(false)
     expect(hasil.akteLahir).toBe(false)
     expect(hasil.foto).toBe(true)
-    expect(hasil.jumlahLengkap).toBe(1)
+    expect(hasil.jumlahLengkap).toBe(0)
   })
 
   it("record null/undefined (pendaftaran belum dimuat) tidak melempar", () => {
@@ -83,7 +83,7 @@ describe("hitungStatusBerkas", () => {
     expect(hasil.lainnya).toBe(0)
   })
 
-  it("kombinasi parsial: 2 dari 3 berkas utama", () => {
+  it("kombinasi parsial: KK & foto true tapi hanya KK yang dihitung", () => {
     const hasil = hitungStatusBerkas({
       dokKartuKeluarga: "x/kk.jpg",
       dokAkteLahir: null,
@@ -91,7 +91,7 @@ describe("hitungStatusBerkas", () => {
       dokLainnya: [],
     })
 
-    expect(hasil.jumlahLengkap).toBe(2)
+    expect(hasil.jumlahLengkap).toBe(1)
     expect(hasil.akteLahir).toBe(false)
   })
 })
