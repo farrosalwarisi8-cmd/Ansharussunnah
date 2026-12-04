@@ -303,7 +303,6 @@ export function BerkasSiswaModal({
   const kategoriRows = [
     { kategori: "kartuKeluarga", label: "Kartu Keluarga (KK)", url: data?.berkas.kartuKeluarga },
     { kategori: "akteLahir", label: "Akta Kelahiran", url: data?.berkas.akteLahir },
-    { kategori: "foto", label: "Pas Foto 3x4", url: data?.berkas.foto },
   ] as const
 
   return (
@@ -556,7 +555,6 @@ export function BerkasSiswaModal({
                 <PrintSection title="Dokumen Terlampir">
                   <PrintDocument label="Kartu Keluarga (KK)" url={data.berkas.kartuKeluarga} />
                   <PrintDocument label="Akta Kelahiran" url={data.berkas.akteLahir} />
-                  <PrintDocument label="Pas Foto" url={data.berkas.foto} />
                   {data.berkas.lainnya.length > 0 ? (
                     data.berkas.lainnya.map((item, idx) => (
                       <PrintDocument

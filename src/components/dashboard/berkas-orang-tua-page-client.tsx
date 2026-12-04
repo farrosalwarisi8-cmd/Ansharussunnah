@@ -151,7 +151,6 @@ export default function BerkasOrangTuaPage() {
   const rows = [
     { kategori: "kartuKeluarga", label: "Kartu Keluarga (KK)", url: data?.berkas.kartuKeluarga },
     { kategori: "akteLahir", label: "Akta Kelahiran", url: data?.berkas.akteLahir },
-    { kategori: "foto", label: "Pas Foto 3x4", url: data?.berkas.foto },
   ] as const
 
   // Angka "berapa berkas yang sudah lengkap" DIHITUNG OLEH HELPER YANG SAMA
