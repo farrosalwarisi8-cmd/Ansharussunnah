@@ -752,8 +752,8 @@ export default function VerifikasiPendaftaranPage() {
 
       {/* Filter Bar */}
       <Card className="p-4 sm:p-5">
-        <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
-          <div className="relative w-full sm:w-80">
+        <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative w-full min-w-0 sm:w-80">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <Input
               placeholder="Cari nama atau nomor registrasi..."
@@ -762,48 +762,48 @@ export default function VerifikasiPendaftaranPage() {
               className="pl-10 h-11 rounded-xl text-sm"
             />
           </div>
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() =>
                   setSortBy(sortBy === "newest" ? "oldest" : "newest")
                 }
-                className="rounded-xl gap-1.5"
+                className="w-full rounded-xl gap-1.5 sm:w-auto"
               >
-                <ArrowUpDown className="h-3.5 w-3.5" />
+                <ArrowUpDown className="h-3.5 w-3.5 shrink-0" />
                 {sortBy === "newest" ? "Terbaru" : "Terlama"}
               </Button>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={activatePrintMode}
-                className="rounded-xl gap-1.5"
+                className="w-full rounded-xl gap-1.5 sm:w-auto"
                 aria-label="Cetak / Download PDF"
               >
-                <Printer className="h-3.5 w-3.5" />
+                <Printer className="h-3.5 w-3.5 shrink-0" />
                 Cetak
               </Button>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={fetchList}
-                className="rounded-xl"
+                className="col-span-2 w-full rounded-xl sm:col-auto sm:w-auto"
                 aria-label="Muat Ulang"
               >
-                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                 Muat Ulang
               </Button>
             </div>
-            <div className="text-xs font-bold text-slate-600">
+            <div className="text-xs font-bold text-slate-600 sm:whitespace-nowrap">
               Total: <strong>{totalItems}</strong> pendaftar
             </div>
           </div>
         </div>
 
         {/* Status Filter Tabs */}
-        <div className="flex gap-2 mt-3 overflow-x-auto pb-1">
+        <div className="mt-3 flex flex-wrap gap-2 pb-1">
           {STATUS_FILTERS.map((f) => (
             <button
               key={f.value}
@@ -925,24 +925,26 @@ export default function VerifikasiPendaftaranPage() {
                 {pendaftaranList.map((p) => (
                   <div
                     key={p.id}
-                    className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5"
+                    className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5 sm:p-4"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="font-mono text-xs font-bold text-yellow-700 block">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="font-mono text-xs font-bold text-yellow-700 block break-words">
                           {p.nomorPendaftaran}
                         </span>
-                        <div className="font-bold text-slate-800 text-sm mt-0.5">
+                        <div className="font-bold text-slate-800 text-sm mt-0.5 break-words">
                           {p.namaLengkap}
                         </div>
                       </div>
-                      <StatusBadge status={p.status} size="sm" />
+                      <div className="shrink-0">
+                        <StatusBadge status={p.status} size="sm" />
+                      </div>
                     </div>
                     <KontakWaliBadge
                       konfirmasiAt={p.kontakWaliDikonfirmasiAt}
                       namaAdmin={p.kontakWaliDikonfirmasiOleh?.nama}
                     />
-                    <div className="text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-100 space-y-1">
+                    <div className="text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-100 space-y-1 break-words">
                       <div>
                         Jenjang: <strong>{p.jenjangTujuan.nama}</strong>
                       </div>
