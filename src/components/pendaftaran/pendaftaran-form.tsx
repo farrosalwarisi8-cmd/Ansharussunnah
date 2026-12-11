@@ -53,6 +53,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Check,
+  RotateCcw,
   Globe,
 } from "lucide-react"
 
@@ -264,6 +265,13 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
   const [currentStep, setCurrentStep] = React.useState(1)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [serverError, setServerError] = React.useState<string | null>(null)
+  // Nama dokumen yang gagal dikirim. Saat terisi, banner error menampilkan
+  // tombol "Kirim Ulang Dokumen" yang mengulang pengiriman dengan data formulir
+  // & berkas yang SAMA — pengguna tidak perlu mengisi/memilih ulang apa pun
+  // hanya karena satu unggahan terputus.
+  const [dokumenGagal, setDokumenGagal] = React.useState<
+    { nama: string } | null
+  >(null)
   // Pesan error tampil di paling atas form, sementara pengguna hampir selalu
   // berada di tombol "Daftar Sekarang" (paling bawah). Tanpa auto-scroll,
   // kegagalan terlihat seperti "tombol tidak bereaksi" dan penyebabnya tidak
@@ -732,6 +740,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
   const onSubmit = async (data: PendaftaranFormValues) => {
     setIsSubmitting(true)
     setServerError(null)
+    setDokumenGagal(null)
 
     // File yang berhasil diunggah ke temp — dibersihkan jika proses gagal
     // (best-effort; jika RLS bucket tidak mengizinkan delete, file yatim
@@ -763,6 +772,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
         )
         if (result.error) {
           setServerError(result.error)
+          setDokumenGagal({ nama: "Kartu Keluarga (KK)" })
           setIsSubmitting(false)
           await cleanupUploadedFiles()
           return
@@ -779,6 +789,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
         )
         if (result.error) {
           setServerError(result.error)
+          setDokumenGagal({ nama: "Akta Kelahiran" })
           setIsSubmitting(false)
           await cleanupUploadedFiles()
           return
@@ -806,6 +817,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
       if (result.success && result.data) {
         // File dipertahankan (direferensikan oleh record pendaftaran)
         uploadedPaths.length = 0
+        setDokumenGagal(null)
         if (result.data.tokenAkses) {
           // Simpan token akses rahasia untuk alur upload dokumen/bukti transfer.
           // Pada retry yang mengembalikan nomor lama, tokenAkses kosong —
@@ -860,6 +872,19 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
     }
   }
 
+  /**
+   * Kirim ulang setelah unggahan dokumen gagal. Berkas tetap ada di state
+   * (`filesKK`/`filesAkte`), jadi pengguna tidak perlu memilih ulang berkas atau
+   * mengisi form dari awal — cukup jalankan alur submit lagi dengan isian yang
+   * sekarang ada di form (termasuk perubahan terakhir yang mungkin dilakukan).
+   *
+   * Aman diulang: path unggahan memakai folder temp baru dan finalisasi memakai
+   * `draftToken` yang sama sehingga pendaftaran tidak pernah tercatat dua kali.
+   */
+  const kirimUlangDokumen = () => {
+    void handleSubmit(onSubmit, onInvalid)()
+  }
+
   return (
     <form onSubmit={handleFormSubmit} className="space-y-6">
       {serverError && (
@@ -869,7 +894,40 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
           aria-live="assertive"
           className="bg-destructive/10 border border-destructive/20 text-destructive rounded-xl p-4 text-sm"
         >
-          {serverError}
+          <p className="m-0">{serverError}</p>
+
+          {/* Kirim ulang khusus kegagalan unggah dokumen: berkas yang sudah
+              dipilih tidak hilang, jadi pengguna cukup menekan satu tombol
+              setelah koneksi pulih. */}
+          {dokumenGagal && (
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs m-0 text-destructive/80">
+                Berkas &quot;{dokumenGagal.nama}&quot; belum terkirim. Berkas yang
+                sudah dipilih tetap dipakai — periksa koneksi internet, lalu
+                kirim ulang.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={kirimUlangDokumen}
+                disabled={isSubmitting}
+                className="shrink-0 border-destructive/30 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Mengirim ulang...
+                  </>
+                ) : (
+                  <>
+                    <RotateCcw className="mr-2 h-4 w-4" />
+                    Kirim Ulang Dokumen
+                  </>
+                )}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
