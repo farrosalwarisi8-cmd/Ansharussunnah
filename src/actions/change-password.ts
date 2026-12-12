@@ -37,6 +37,7 @@ export async function changePassword(
       windowMs: 15 * 60 * 1000, // 15 menit
     })
     if (!limiter.success) {
+      console.warn("changePassword: rate limited", { userId: user.id })
       return {
         success: false,
         message: "Terlalu banyak percobaan. Silakan coba lagi dalam 15 menit.",
@@ -87,7 +88,28 @@ export async function changePassword(
     })
 
     if (signInError) {
-      return { success: false, message: "Password saat ini yang Anda masukkan salah" }
+      const status = (signInError as { status?: number }).status
+      const code = (signInError as { code?: string }).code
+      console.warn("changePassword: verify failed", { status, code })
+
+      if (status === 429) {
+        return {
+          success: false,
+          message: "Terlalu banyak percobaan. Coba lagi beberapa menit lagi.",
+        }
+      }
+
+      if (status === 400 || code === "invalid_credentials") {
+        return {
+          success: false,
+          message: "Password saat ini yang Anda masukkan salah",
+        }
+      }
+
+      return {
+        success: false,
+        message: "Koneksi bermasalah. Silakan coba lagi.",
+      }
     }
 
     // Update password di level Auth (butuh service role untuk admin.updateUserById)
