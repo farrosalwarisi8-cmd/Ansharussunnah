@@ -2,6 +2,7 @@
 
 import { createSupabaseBrowserClient } from "@/lib/supabase/client"
 import { createSupabaseAdmin } from "@/lib/supabase/admin"
+import { kompresGambarJikaPerlu } from "@/lib/kompres-gambar"
 import { nanoid } from "nanoid"
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5 MB
@@ -224,7 +225,13 @@ export async function uploadFileToStorage(
   folder: string,
   file: File
 ): Promise<{ path: string; error?: string }> {
-  const validation = await validateFile(file)
+  // Perkecil foto kamera sebelum apa pun dikirim. Foto 3-5 MB dari HP adalah
+  // pemicu utama unggahan yang terputus di tengah (ERR_HTTP2_PROTOCOL_ERROR /
+  // Failed to fetch), dan versi terkompresi biasanya hanya beberapa ratus KB.
+  // PDF dan berkas kecil dikembalikan apa adanya oleh fungsi ini.
+  const berkasSiap = await kompresGambarJikaPerlu(file)
+
+  const validation = await validateFile(berkasSiap)
   if (!validation.valid) {
     return { path: "", error: validation.error }
   }
@@ -261,7 +268,9 @@ export async function uploadFileToStorage(
   // salinan isi berkas, dan tipenya diambil dari hasil deteksi isi berkas
   // sehingga selalu cocok dengan ekstensi object key di atas.
   const berkasTerunggah =
-    file.type === contentType ? file : file.slice(0, file.size, contentType)
+    berkasSiap.type === contentType
+      ? berkasSiap
+      : berkasSiap.slice(0, berkasSiap.size, contentType)
 
   const supabase = createSupabaseBrowserClient()
   const unggah = () =>

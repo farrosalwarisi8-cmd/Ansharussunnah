@@ -6,6 +6,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { uploadBuktiTransferPendaftaran } from "@/actions/bukti-transfer";
 import { getTokenAkses, setTokenAkses } from "@/lib/pendaftaran-token-client";
+import { kompresGambarJikaPerlu } from "@/lib/kompres-gambar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -63,12 +64,17 @@ export function UploadBuktiForm({
     setError(null);
 
     try {
+      // Screenshot bukti transfer sering 2-4 MB. Kecilkan dulu di browser agar
+      // body multipart ke server action tidak terputus di jaringan seluler;
+      // PDF dan berkas kecil dilewati oleh fungsi kompresi.
+      const berkasSiap = await kompresGambarJikaPerlu(files[0]);
+
       // File dikirim langsung ke server action — server yang mengunggahnya ke
       // storage dengan service role (kontrol path & validasi keamanan penuh).
       const formData = new FormData();
       formData.append("nomorPendaftaran", nomorPendaftaran);
       formData.append("tokenAkses", tokenAkses);
-      formData.append("file", files[0]);
+      formData.append("file", berkasSiap);
 
       const result = await uploadBuktiTransferPendaftaran(formData);
 

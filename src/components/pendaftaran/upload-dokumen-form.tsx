@@ -6,6 +6,7 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 import { uploadDokumenPendaftaran } from "@/actions/upload-dokumen"
 import { getTokenAkses, setTokenAkses } from "@/lib/pendaftaran-token-client"
+import { kompresGambarJikaPerlu } from "@/lib/kompres-gambar"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -61,36 +62,45 @@ export function UploadDokumenForm({
       return
     }
 
-    // Guard ukuran TOTAL sebelum mengirim: server action punya batas body
-    // (lihat next.config.ts). Tanpa cek ini, payload yang melebihi batas
-    // ditolak Next.js di luar action — pengguna hanya melihat error generik
-    // "Terjadi kesalahan saat mengupload" tanpa tahu penyebabnya.
-    const terpilih = [
-      { label: "Kartu Keluarga (KK)", file: filesKK[0] },
-      { label: "Akta Kelahiran", file: filesAkte[0] },
-    ].filter((e): e is { label: string; file: File } => Boolean(e.file))
-    const totalMB =
-      terpilih.reduce((acc, e) => acc + e.file.size, 0) / 1024 / 1024
-    if (totalMB > 23) {
-      setError(
-        "Total ukuran berkas terlalu besar (" +
-          totalMB.toFixed(1) +
-          " MB). Maksimal 23 MB per pengiriman — unggah berkas dalam dua tahap bila perlu."
-      )
-      return
-    }
-
     setIsUploading(true)
     setError(null)
 
     try {
+      // Perkecil foto kamera sebelum dikirim. Berkas dikirim ke server action
+      // sebagai multipart, jadi versi besar membuat body mudah terputus di
+      // tengah jaringan seluler — persis kegagalan yang sama seperti form
+      // pendaftaran. PDF dan berkas kecil dikembalikan apa adanya.
+      const [kkSiap, akteSiap] = await Promise.all([
+        filesKK[0] ? kompresGambarJikaPerlu(filesKK[0]) : Promise.resolve(undefined),
+        filesAkte[0] ? kompresGambarJikaPerlu(filesAkte[0]) : Promise.resolve(undefined),
+      ])
+
+      // Guard ukuran TOTAL setelah kompresi: server action punya batas body
+      // (lihat next.config.ts). Tanpa cek ini, payload yang melebihi batas
+      // ditolak Next.js di luar action — pengguna hanya melihat error generik
+      // "Terjadi kesalahan saat mengupload" tanpa tahu penyebabnya.
+      const terpilih = [
+        { label: "Kartu Keluarga (KK)", file: kkSiap },
+        { label: "Akta Kelahiran", file: akteSiap },
+      ].filter((e): e is { label: string; file: File } => Boolean(e.file))
+      const totalMB =
+        terpilih.reduce((acc, e) => acc + e.file.size, 0) / 1024 / 1024
+      if (totalMB > 23) {
+        setError(
+          "Total ukuran berkas terlalu besar (" +
+            totalMB.toFixed(1) +
+            " MB). Maksimal 23 MB per pengiriman — unggah berkas dalam dua tahap bila perlu."
+        )
+        return
+      }
+
       // File dikirim langsung ke server action — server yang mengunggahnya ke
       // storage dengan service role (kontrol path & validasi keamanan penuh).
       const formData = new FormData()
       formData.append("nomorPendaftaran", nomorPendaftaran)
       formData.append("tokenAkses", tokenAkses)
-      if (filesKK.length > 0) formData.append("kartuKeluarga", filesKK[0])
-      if (filesAkte.length > 0) formData.append("akteLahir", filesAkte[0])
+      if (kkSiap) formData.append("kartuKeluarga", kkSiap)
+      if (akteSiap) formData.append("akteLahir", akteSiap)
 
       const result = await uploadDokumenPendaftaran(formData)
 
