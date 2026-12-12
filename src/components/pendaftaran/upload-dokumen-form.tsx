@@ -31,6 +31,10 @@ export function UploadDokumenForm({
   const [filesAkte, setFilesAkte] = React.useState<File[]>([])
   const [tokenAkses, setTokenAksesState] = React.useState("")
   const [isUploading, setIsUploading] = React.useState(false)
+  // Tahap yang sedang berjalan. Kompresi gambar di browser bisa memakan
+  // satu-dua detik untuk foto kamera besar; tanpa pembeda ini pengguna hanya
+  // melihat "Mengupload..." padahal belum ada byte pun yang dikirim.
+  const [tahap, setTahap] = React.useState<"kompres" | "unggah">("unggah")
   const [error, setError] = React.useState<string | null>(null)
   const [success, setSuccess] = React.useState(false)
   const router = useRouter()
@@ -64,6 +68,7 @@ export function UploadDokumenForm({
 
     setIsUploading(true)
     setError(null)
+    setTahap("kompres")
 
     try {
       // Perkecil foto kamera sebelum dikirim. Berkas dikirim ke server action
@@ -74,6 +79,7 @@ export function UploadDokumenForm({
         filesKK[0] ? kompresGambarJikaPerlu(filesKK[0]) : Promise.resolve(undefined),
         filesAkte[0] ? kompresGambarJikaPerlu(filesAkte[0]) : Promise.resolve(undefined),
       ])
+      setTahap("unggah")
 
       // Guard ukuran TOTAL setelah kompresi: server action punya batas body
       // (lihat next.config.ts). Tanpa cek ini, payload yang melebihi batas
@@ -201,6 +207,9 @@ export function UploadDokumenForm({
           onFilesChange={setFilesKK}
           accept="image/*,.pdf"
           status={isUploading ? "uploading" : "idle"}
+          uploadingLabel={
+            tahap === "kompres" ? "Memperkecil gambar…" : "Mengunggah berkas, mohon tunggu…"
+          }
           disabled={isUploading}
         />
         <FileUpload
@@ -211,6 +220,9 @@ export function UploadDokumenForm({
           onFilesChange={setFilesAkte}
           accept="image/*,.pdf"
           status={isUploading ? "uploading" : "idle"}
+          uploadingLabel={
+            tahap === "kompres" ? "Memperkecil gambar…" : "Mengunggah berkas, mohon tunggu…"
+          }
           disabled={isUploading}
         />
 
@@ -223,7 +235,7 @@ export function UploadDokumenForm({
           {isUploading ? (
             <>
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Mengupload...
+              {tahap === "kompres" ? "Memperkecil gambar..." : "Mengupload..."}
             </>
           ) : (
             <>

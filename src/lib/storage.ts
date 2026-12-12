@@ -220,16 +220,27 @@ export async function kanonikEkstensiDariFile(
   return EXTENSION_BY_DETECTED_TYPE[validation.detectedType] ?? null
 }
 
+export type TahapUnggah = "kompres" | "unggah"
+
 export async function uploadFileToStorage(
   bucket: string,
   folder: string,
-  file: File
+  file: File,
+  /**
+   * Panggilan balik tahap untuk indikator progres di form. Kompresi gambar
+   * bisa memakan satu-dua detik pada foto kamera besar tanpa menghasilkan
+   * event apa pun; tanpa notifikasi ini tombol hanya terlihat "Memproses..."
+   * dan pengguna mengira aplikasi berhenti merespons.
+   */
+  onTahap?: (tahap: TahapUnggah) => void
 ): Promise<{ path: string; error?: string }> {
   // Perkecil foto kamera sebelum apa pun dikirim. Foto 3-5 MB dari HP adalah
   // pemicu utama unggahan yang terputus di tengah (ERR_HTTP2_PROTOCOL_ERROR /
   // Failed to fetch), dan versi terkompresi biasanya hanya beberapa ratus KB.
   // PDF dan berkas kecil dikembalikan apa adanya oleh fungsi ini.
+  onTahap?.("kompres")
   const berkasSiap = await kompresGambarJikaPerlu(file)
+  onTahap?.("unggah")
 
   const validation = await validateFile(berkasSiap)
   if (!validation.valid) {

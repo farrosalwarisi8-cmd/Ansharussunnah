@@ -41,6 +41,12 @@ interface FileUploadProps {
   disabled?: boolean
   /** Status proses pengiriman ke server (dikendalikan induk form). */
   status?: UploadStatus
+  /**
+   * Teks status pengganti saat `status="uploading"`. Dipakai induk form untuk
+   * membedakan tahap "memperkecil gambar" (kompresi di browser) dari
+   * "mengunggah" — keduanya terlihat sama bagi komponen ini.
+   */
+  uploadingLabel?: string
   /** Progress 0-100. Jika tidak diisi, bar bergerak tanpa angka (indeterminat). */
   progress?: number
   /** Menandai berkas sudah pernah terunggah (chip hijau "Sudah terunggah"). */
@@ -83,6 +89,7 @@ export function FileUpload({
   error,
   disabled = false,
   status = "idle",
+  uploadingLabel,
   progress,
   uploaded = false,
   helperText,
@@ -175,9 +182,10 @@ export function FileUpload({
   const statusText: Record<UploadStatus, string | null> = {
     idle: null,
     uploading:
-      progress !== undefined
+      uploadingLabel ??
+      (progress !== undefined
         ? `Mengunggah… ${Math.round(progress)}%`
-        : "Mengunggah berkas, mohon tunggu…",
+        : "Mengunggah berkas, mohon tunggu…"),
     success: "Berkas berhasil diunggah.",
     error: "Berkas gagal diunggah. Silakan coba lagi.",
   }

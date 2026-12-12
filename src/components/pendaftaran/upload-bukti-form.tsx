@@ -32,6 +32,8 @@ export function UploadBuktiForm({
   const [files, setFiles] = React.useState<File[]>([]);
   const [tokenAkses, setTokenAksesState] = React.useState("");
   const [isUploading, setIsUploading] = React.useState(false);
+  // Tahap yang sedang berjalan (lihat catatan di upload-dokumen-form.tsx).
+  const [tahap, setTahap] = React.useState<"kompres" | "unggah">("unggah");
   const [error, setError] = React.useState<string | null>(null);
   const [success, setSuccess] = React.useState(false);
 
@@ -62,12 +64,14 @@ export function UploadBuktiForm({
 
     setIsUploading(true);
     setError(null);
+    setTahap("kompres");
 
     try {
       // Screenshot bukti transfer sering 2-4 MB. Kecilkan dulu di browser agar
       // body multipart ke server action tidak terputus di jaringan seluler;
       // PDF dan berkas kecil dilewati oleh fungsi kompresi.
       const berkasSiap = await kompresGambarJikaPerlu(files[0]);
+      setTahap("unggah");
 
       // File dikirim langsung ke server action — server yang mengunggahnya ke
       // storage dengan service role (kontrol path & validasi keamanan penuh).
@@ -176,6 +180,11 @@ export function UploadBuktiForm({
               onFilesChange={setFiles}
               accept="image/*,.pdf"
               status={isUploading ? "uploading" : "idle"}
+              uploadingLabel={
+                tahap === "kompres"
+                  ? "Memperkecil gambar…"
+                  : "Mengunggah bukti transfer, mohon tunggu…"
+              }
               disabled={isUploading}
               helperText="Pastikan nominal, tanggal, dan nama pengirim terbaca jelas sebelum mengirim."
             />
@@ -189,7 +198,7 @@ export function UploadBuktiForm({
               {isUploading ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Mengupload...
+                  {tahap === "kompres" ? "Memperkecil gambar..." : "Mengupload..."}
                 </>
               ) : (
                 <>

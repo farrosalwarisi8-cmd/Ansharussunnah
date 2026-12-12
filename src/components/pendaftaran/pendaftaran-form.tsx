@@ -11,7 +11,7 @@ import {
   type PendaftaranFormValues,
 } from "@/lib/validations/pendaftaran"
 import { createPendaftaran } from "@/actions/pendaftaran"
-import { uploadFileToStorage } from "@/lib/storage"
+import { uploadFileToStorage, type TahapUnggah } from "@/lib/storage"
 import { setTokenAkses } from "@/lib/pendaftaran-token-client"
 import {
   bacaDraftLokal,
@@ -211,6 +211,17 @@ function AnimatedField({
 // ============================================
 
 /**
+ * Label tahap unggahan untuk indikator di tombol submit.
+ * Kompresi gambar besar berjalan beberapa detik TANPA mengirim apa pun, jadi
+ * "Memproses..." saja membuat pengguna mengira tombol tidak bereaksi.
+ */
+function labelTahapDokumen(nama: string, tahap: TahapUnggah): string {
+  return tahap === "kompres"
+    ? `Memperkecil gambar ${nama}...`
+    : `Mengunggah ${nama}...`
+}
+
+/**
  * Bentuk draft lokal dari payload draft server.
  *
  * Payload server hanya berisi data TEKS (file binary tidak pernah ikut), jadi
@@ -280,6 +291,9 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
 
   const [filesKK, setFilesKK] = React.useState<File[]>([])
   const [filesAkte, setFilesAkte] = React.useState<File[]>([])
+  // Teks indikator tahap unggahan dokumen (kompres / unggah). Hanya terisi
+  // selama submit berjalan; lihat labelTahapDokumen.
+  const [statusDokumen, setStatusDokumen] = React.useState<string | null>(null)
 
   // ===================== DRAFT OTOMATIS (hybrid) =====================
   // Lapisan 1: localStorage (segera, debounce 800 ms).
@@ -741,6 +755,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
     setIsSubmitting(true)
     setServerError(null)
     setDokumenGagal(null)
+    setStatusDokumen(null)
 
     // File yang berhasil diunggah ke temp — dibersihkan jika proses gagal
     // (best-effort; jika RLS bucket tidak mengizinkan delete, file yatim
@@ -768,7 +783,8 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
         const result = await uploadFileToStorage(
           "dokumen-pendaftaran",
           tempFolder,
-          filesKK[0]
+          filesKK[0],
+          (tahap) => setStatusDokumen(labelTahapDokumen("Kartu Keluarga (KK)", tahap))
         )
         if (result.error) {
           setServerError(result.error)
@@ -785,7 +801,8 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
         const result = await uploadFileToStorage(
           "dokumen-pendaftaran",
           tempFolder,
-          filesAkte[0]
+          filesAkte[0],
+          (tahap) => setStatusDokumen(labelTahapDokumen("Akta Kelahiran", tahap))
         )
         if (result.error) {
           setServerError(result.error)
@@ -797,6 +814,9 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
         dokAktePath = result.path
         uploadedPaths.push(result.path)
       }
+
+      // Berkas selesai dikirim; sisa proses hanya pengiriman data formulir.
+      setStatusDokumen(null)
 
       const formData = new FormData()
       Object.entries(data).forEach(([key, value]) => {
@@ -869,6 +889,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
       await cleanupUploadedFiles()
     } finally {
       setIsSubmitting(false)
+      setStatusDokumen(null)
     }
   }
 
@@ -1838,7 +1859,7 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
               {isSubmitting ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Memproses...
+                  {statusDokumen ?? "Memproses..."}
                 </>
               ) : (
                 "Daftar Sekarang"
