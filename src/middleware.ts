@@ -3,6 +3,7 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr"
 import { NextResponse, type NextRequest } from "next/server"
 import { getSupabaseAnonKey, getSupabaseUrl } from "@/lib/supabase/key"
+import { buildPublicUrl } from "@/lib/redirect-url"
 
 // Route yang boleh diakses tanpa login
 const PUBLIC_ROUTES = [
@@ -137,17 +138,31 @@ export async function middleware(request: NextRequest) {
   // /api/* dibiarkan sampai ke route handler agar mereka bisa menangani autentikasi
   // sendiri (Bearer token). Redirect ke /login bisa merusak respons JSON yang
   // diharapkan oleh klien API/token.
+  // URL redirect TIDAK boleh dibangun dari request.nextUrl: di belakang Nginx
+  // origin-nya adalah alamat internal server (127.0.0.1:3000), sehingga
+  // pengguna terlempar ke https://localhost:3000/login. buildPublicUrl memakai
+  // NEXT_PUBLIC_APP_URL dan hanya menerima Host yang masih domain aplikasi.
   if (!user && !isPublicRoute(pathname) && !pathname.startsWith("/api/")) {
-    const url = request.nextUrl.clone()
-    url.pathname = "/login"
+    const url = buildPublicUrl({
+      pathname: "/login",
+      host: request.headers.get("host"),
+      forwardedProto: request.headers.get("x-forwarded-proto"),
+      appUrl: process.env.NEXT_PUBLIC_APP_URL,
+      fallbackOrigin: request.nextUrl.origin,
+    })
     url.searchParams.set("redirectedFrom", pathname)
     return NextResponse.redirect(url)
   }
 
   // Jika SUDAH login dan mencoba akses halaman login/lupa-password
   if (user && isGuestOnlyRoute(pathname)) {
-    const url = request.nextUrl.clone()
-    url.pathname = "/dashboard"
+    const url = buildPublicUrl({
+      pathname: "/dashboard",
+      host: request.headers.get("host"),
+      forwardedProto: request.headers.get("x-forwarded-proto"),
+      appUrl: process.env.NEXT_PUBLIC_APP_URL,
+      fallbackOrigin: request.nextUrl.origin,
+    })
     return NextResponse.redirect(url)
   }
 
