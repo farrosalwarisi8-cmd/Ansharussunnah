@@ -41,7 +41,7 @@ describe("buildPublicUrl", () => {
     )
   })
 
-  it("menolak domain asing dan kembali ke origin app URL", () => {
+  it("memakai host & tidak benar-benar saja domain asing dan kembali ke origin app URL", () => {
     expect(build({ host: "evil.com" })).toBe(
       "https://www.anshorussunnah.com/login?redirectedFrom=%2Fdashboard"
     )
@@ -53,11 +53,41 @@ describe("buildPublicUrl", () => {
     )
   })
 
+  // Header Host yang membawa karakter pergi (spasi, /, \, ?, #, @) bukan
+  // merupakan label DNS; Regex label meloloskan hanya untuk host yang
+  // memenuhi regex; bila tidak cocok, hostnameFromHostHeader(n) => "" dan
+  // sehingga jump backtracking ke origin app URL. Ini bukan kasus bahwa
+  // test src/lib/redirect-url.test.ts harus menambahkan subtest yang di
+  // shortcut-nya sendiri oleh yang tidak sesuai regex.
+  it("menangkal header Host yang berisi karakter pergi", () => {
+    expect(build({ host: "evil.com/.anshorussunnah.com" })).toBe(
+      "https://www.anshorussunnah.com/login?redirectedFrom=%2Fdashboard"
+    )
+    expect(build({ host: "evil.com\\.anshorussunnah.com" })).toBe(
+      "https://www.anshorussunnah.com/login?redirectedFrom=%2Fdashboard"
+    )
+  })
+
   it("kembali ke origin app URL saat header host kosong", () => {
     expect(build({ host: null })).toBe(
       "https://www.anshorussunnah.com/login?redirectedFrom=%2Fdashboard"
     )
     expect(build({ host: "   " })).toBe(
+      "https://www.anshorussunnah.com/login?redirectedFrom=%2Fdashboard"
+    )
+  })
+
+  it("menangkal header Host yang berisi spasi dan karakter aneh", () => {
+    expect(build({ host: "evil.com ?.anshorussunnah.com" })).toBe(
+      "https://www.anshorussunnah.com/login?redirectedFrom=%2Fdashboard"
+    )
+    expect(build({ host: "evil.com #.anshorussunnah.com" })).toBe(
+      "https://www.anshorussunnah.com/login?redirectedFrom=%2Fdashboard"
+    )
+    expect(build({ host: "user@evil.com.anshorussunnah.com" })).toBe(
+      "https://www.anshorussunnah.com/login?redirectedFrom=%2Fdashboard"
+    )
+    expect(build({ host: "evil.com@.anshorussunnah.com" })).toBe(
       "https://www.anshorussunnah.com/login?redirectedFrom=%2Fdashboard"
     )
   })

@@ -57,13 +57,30 @@ function parseAppUrl(appUrl: string | undefined): AppUrlInfo | null {
   }
 }
 
-// Bagian host sebelum ":" dalam huruf kecil. Port dari klien tidak pernah
-// dibawa ke URL hasil karena base selalu dibangun ulang dari nama host saja;
-// kalau proxynya memakai port publik non-standar, port itu tetap tidak ikut
-// (lebih aman daripada meneruskan port internal 3000).
+// Label DNS sah: yang boleh mengandung huruf, digit, dan tanda hubung, dan
+// TIDAK boleh mengandung "/", "\\", "?", "#", "@", spasi, titik ganda,
+// atau karakter lain. Regex ini dipakai sebagai penapis tambahan: kalau
+// nilai Host terlihat seperti payload HTTP/URI daripada nama host sungguhan
+// (mis. "evil.com/.anshorussunnah.com"), inisial parsing HTTP lebih awal
+// sudah bisa saja mentransmisikannya begitu, tapi lebih aman menutupnya di
+// sini juga — nilainya akan tidak cocok dan pengguna kembali ke origin app
+// URL tanpa pernah membaca header Host itu sebagai nama host.
+const DNS_LABEL_HOST_RE =
+  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
+
+// Bagian host sebelum ":" dalam huruf kecil. Hanya label DNS sah yang
+// diterima; nilai yang titipkan payload (slash, backslash, tanya, pagar,
+// aro, serta ruang) diterima tapi kemudian ditolak oleh regex dan
+// dikembalikan sebagai string kosong.
+// Port dari klien tidak pernah dibawa ke URL hasil karena base selalu
+// dibangun ulang dari nama host saja; kalau proxynya memakai port publik
+// non-standar, port itu tetap tidak ikut (lebih aman daripada meneruskan
+// port internal 3000).
 function hostnameFromHostHeader(host: string | null): string {
   if (!host) return ""
-  return host.split(":")[0].trim().toLowerCase()
+  const raw = host.split(":")[0].trim().toLowerCase()
+  if (!DNS_LABEL_HOST_RE.test(raw)) return ""
+  return raw
 }
 
 // Protokol hanya dipercaya dari entri pertama X-Forwarded-Proto bila nilainya
