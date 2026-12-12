@@ -59,7 +59,7 @@ export default async function UploadDokumenPage({
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl overflow-hidden relative">
               <Image
-                src="/ansharussunnah-logo.webp"
+                src="/anshorussunnah-logo.webp"
                 alt="Logo Ansharussunnah"
                 fill
                 sizes="36px"
