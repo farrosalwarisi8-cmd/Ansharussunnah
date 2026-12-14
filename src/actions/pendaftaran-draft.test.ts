@@ -280,3 +280,47 @@ describe("finalizeDraftRow (idempotensi finalisasi)", () => {
     expect(mockDraftUpdateMany).not.toHaveBeenCalled();
   });
 });
+
+// ========================================================
+// Batas rate limit draft
+// ========================================================
+
+describe("batas rate limit draft", () => {
+  const opsiRate = (prefix: string) => {
+    const call = mockRateLimitAsync.mock.calls.find((c) =>
+      String(c[0]).startsWith(prefix)
+    );
+    expect(call, `rate limit ${prefix} tidak dipanggil`).toBeDefined();
+    return call![1] as { maxRequests: number; windowMs: number };
+  };
+
+  it("simpan draft memakai 300 per 10 menit per IP", async () => {
+    await savePendaftaranDraft("token-panjang-1234567890", { namaLengkap: "Ahmad" }, 2);
+
+    const opsi = opsiRate("draft-save:");
+    expect(opsi.maxRequests).toBe(300);
+    expect(opsi.windowMs).toBe(10 * 60 * 1000);
+  });
+
+  it("batas simpan draft tidak melonggarkan operasi draft lain", async () => {
+    await createPendaftaranDraft({}, 1);
+
+    expect(opsiRate("draft-create:").maxRequests).toBe(60);
+  });
+
+  it("kegagalan simpan draft tidak memblokir (bukan error fatal) dan tetap dicatat", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockRateLimitAsync.mockResolvedValue({ success: false, remaining: 0, resetAt: 0 });
+
+    const res = await savePendaftaranDraft("token-panjang-1234567890", {}, 2);
+
+    expect(res.success).toBe(false);
+    const call = warnSpy.mock.calls.find(
+      (c) => c[0] === "savePendaftaranDraft ditolak"
+    );
+    expect(call).toBeDefined();
+    expect((call![1] as Record<string, unknown>).alasan).toBe("rate_limit_ip");
+    expect(String((call![1] as Record<string, unknown>).ipHash)).toHaveLength(8);
+    warnSpy.mockRestore();
+  });
+});

@@ -31,6 +31,7 @@ import {
   DRAFT_STEP_MAX,
   DRAFT_MAX_PAYLOAD_BYTES,
 } from "@/lib/validations/pendaftaran-draft"
+import { logPenolakanDraft } from "@/lib/penolakan-pendaftaran"
 import type { ActionResponse } from "@/types"
 import { nanoid } from "nanoid"
 import type { Prisma } from "@prisma/client"
@@ -38,8 +39,15 @@ import type { Prisma } from "@prisma/client"
 // TTL draft: 30 hari sejak terakhir disimpan.
 const DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
-// Rate limit per IP untuk semua operasi draft.
+// Rate limit per IP untuk operasi draft (buat/baca/hapus).
 const RATE_DRAFT = { maxRequests: 60, windowMs: 10 * 60 * 1000 }
+
+// Simpan draft (autosave) punya batas SENDIRI yang lebih longgar: satu IP publik
+// sering dipakai bersama (Wi-Fi sekolah/asrama/seluler), dan autosave berjalan
+// tiap beberapa detik saat wali mengisi formulir. Kegagalan simpan draft tidak
+// memblokir apa pun (draft lokal tetap ada), jadi batas longgar di sini aman
+// dan TIDAK melonggarkan batas pembuatan pendaftaran (createPendaftaran).
+const RATE_DRAFT_SAVE = { maxRequests: 300, windowMs: 10 * 60 * 1000 }
 
 export type DraftPayload = Record<string, string>
 
@@ -103,6 +111,7 @@ export async function createPendaftaranDraft(
     const ip = await getClientIpFromHeaders()
     const limiter = await rateLimitAsync(`draft-create:${ip}`, RATE_DRAFT)
     if (!limiter.success) {
+      logPenolakanDraft({ aksi: "createPendaftaranDraft", alasan: "rate_limit_ip", ip })
       return {
         success: false,
         message: "Terlalu banyak permintaan draft. Silakan coba lagi nanti.",
@@ -157,6 +166,7 @@ export async function resumePendaftaranDraft(
     const ip = await getClientIpFromHeaders()
     const limiter = await rateLimitAsync(`draft-resume:${ip}`, RATE_DRAFT)
     if (!limiter.success) {
+      logPenolakanDraft({ aksi: "resumePendaftaranDraft", alasan: "rate_limit_ip", ip })
       return {
         success: false,
         message: "Terlalu banyak permintaan draft. Silakan coba lagi nanti.",
@@ -210,8 +220,9 @@ export async function savePendaftaranDraft(
     }
 
     const ip = await getClientIpFromHeaders()
-    const limiter = await rateLimitAsync(`draft-save:${ip}`, RATE_DRAFT)
+    const limiter = await rateLimitAsync(`draft-save:${ip}`, RATE_DRAFT_SAVE)
     if (!limiter.success) {
+      logPenolakanDraft({ aksi: "savePendaftaranDraft", alasan: "rate_limit_ip", ip })
       return {
         success: false,
         message: "Terlalu banyak permintaan draft. Silakan coba lagi nanti.",
@@ -305,6 +316,7 @@ export async function deletePendaftaranDraft(
     const ip = await getClientIpFromHeaders()
     const limiter = await rateLimitAsync(`draft-delete:${ip}`, RATE_DRAFT)
     if (!limiter.success) {
+      logPenolakanDraft({ aksi: "deletePendaftaranDraft", alasan: "rate_limit_ip", ip })
       return {
         success: false,
         message: "Terlalu banyak permintaan draft. Silakan coba lagi nanti.",
