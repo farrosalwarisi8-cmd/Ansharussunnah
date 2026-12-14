@@ -21,8 +21,14 @@ type JenjangBiaya = {
   aktif: boolean
   urutan: number
   biayaPendaftaran: number
+  biayaDaftarUlang: number
   biayaUangGedung: number
   biayaSarpras: number
+  biayaTahap1: number
+  biayaTahap2: number
+  totalBiaya: number
+  /** true = biaya daftar ulang sudah disimpan admin (0 = gratis). */
+  daftarUlangDiatur: boolean
 }
 
 type Pengaturan = {
@@ -85,7 +91,9 @@ export function BiayaPPDBClient({
   const [refreshing, setRefreshing] = React.useState(false)
 
   // Edit state per jenjang
-  const [edits, setEdits] = React.useState<Record<string, { pendaftaran: string; gedung: string; sarpras: string }>>({})
+  const [edits, setEdits] = React.useState<
+    Record<string, { pendaftaran: string; daftarUlang: string; gedung: string; sarpras: string }>
+  >({})
   const [savingId, setSavingId] = React.useState<string | null>(null)
 
   // Edit state pengaturan rekening/WA
@@ -99,6 +107,7 @@ export function BiayaPPDBClient({
           j.id,
           {
             pendaftaran: String(j.biayaPendaftaran),
+            daftarUlang: String(j.biayaDaftarUlang),
             gedung: String(j.biayaUangGedung),
             sarpras: String(j.biayaSarpras),
           },
@@ -128,18 +137,30 @@ export function BiayaPPDBClient({
     }
   }
 
-  const totalJenjang = (j: JenjangBiaya) => {
+  // Tahap 1 = pendaftaran. Tahap 2 = daftar ulang + gedung + sarpras.
+  const tahap1Jenjang = (j: JenjangBiaya) => {
     const e = edits[j.id]
-    if (!e) return j.biayaPendaftaran + j.biayaUangGedung + j.biayaSarpras
+    if (!e) return j.biayaPendaftaran
+    return Number(e.pendaftaran) || 0
+  }
+
+  const tahap2Jenjang = (j: JenjangBiaya) => {
+    const e = edits[j.id]
+    if (!e) return j.biayaDaftarUlang + j.biayaUangGedung + j.biayaSarpras
     return (
-      (Number(e.pendaftaran) || 0) + (Number(e.gedung) || 0) + (Number(e.sarpras) || 0)
+      (Number(e.daftarUlang) || 0) +
+      (Number(e.gedung) || 0) +
+      (Number(e.sarpras) || 0)
     )
   }
+
+  const totalJenjang = (j: JenjangBiaya) => tahap1Jenjang(j) + tahap2Jenjang(j)
 
   const handleSimpanJenjang = async (j: JenjangBiaya) => {
     const e = edits[j.id]
     if (!e) return
     const pendaftaran = Number(e.pendaftaran) || 0
+    const daftarUlang = Number(e.daftarUlang) || 0
     const gedung = Number(e.gedung) || 0
     const sarpras = Number(e.sarpras) || 0
 
@@ -151,7 +172,12 @@ export function BiayaPPDBClient({
       })
       return
     }
-    if (pendaftaran > 100_000_000 || gedung > 100_000_000 || sarpras > 100_000_000) {
+    if (
+      pendaftaran > 100_000_000 ||
+      daftarUlang > 100_000_000 ||
+      gedung > 100_000_000 ||
+      sarpras > 100_000_000
+    ) {
       toast({
         title: "Nominal terlalu besar",
         description: "Maksimal Rp 100.000.000 per komponen.",
@@ -165,6 +191,7 @@ export function BiayaPPDBClient({
       const res = await updateBiayaJenjang({
         jenjangId: j.id,
         biayaPendaftaran: pendaftaran,
+        biayaDaftarUlang: daftarUlang,
         biayaUangGedung: gedung,
         biayaSarpras: sarpras,
       })
@@ -176,7 +203,18 @@ export function BiayaPPDBClient({
                 ...prev,
                 jenjang: prev.jenjang.map((x) =>
                   x.id === j.id
-                    ? { ...x, biayaPendaftaran: pendaftaran, biayaUangGedung: gedung, biayaSarpras: sarpras }
+                    ? {
+                        ...x,
+                        biayaPendaftaran: pendaftaran,
+                        biayaDaftarUlang: daftarUlang,
+                        biayaUangGedung: gedung,
+                        biayaSarpras: sarpras,
+                        biayaTahap1: pendaftaran,
+                        biayaTahap2: daftarUlang + gedung + sarpras,
+                        totalBiaya: pendaftaran + daftarUlang + gedung + sarpras,
+                        // Menyimpan nilai apa pun (termasuk 0) berarti siap.
+                        daftarUlangDiatur: true,
+                      }
                     : x
                 ),
               }
@@ -283,9 +321,10 @@ export function BiayaPPDBClient({
                 Biaya Pendaftaran per Jenjang
               </CardTitle>
               <CardDescription className="text-xs sm:text-sm text-slate-500 leading-relaxed mt-1">
-                Total biaya ini yang harus ditransfer calon santri dan tampil di halaman
-                instruksinya. Perubahan langsung berlaku untuk pendaftaran baru — pendaftaran
-                yang sudah terlanjur dibuat tetap memakai nominal saat ia mendaftar.
+                Tahap 1 (biaya pendaftaran) dibayar saat mendaftar. Tahap 2 (daftar ulang +
+                uang gedung + sarpras) baru dibayar setelah calon santri dinyatakan LULUS.
+                Perubahan langsung berlaku untuk pendaftaran baru — pendaftaran yang sudah
+                terlanjur dibuat tetap memakai nominal saat ia mendaftar.
               </CardDescription>
             </div>
             <Button variant="outline" size="sm" onClick={refresh} disabled={refreshing} className="rounded-xl shrink-0">
@@ -299,9 +338,10 @@ export function BiayaPPDBClient({
               <thead className="bg-slate-50 text-xs uppercase font-bold text-slate-600 border-b border-slate-200">
                 <tr>
                   <th className="p-3 pl-4">Jenjang</th>
-                  <th className="p-3">Pendaftaran</th>
-                  <th className="p-3">Uang Gedung</th>
-                  <th className="p-3">Sarpras</th>
+                  <th className="p-3">Tahap 1: Pendaftaran</th>
+                  <th className="p-3">Tahap 2: Daftar Ulang</th>
+                  <th className="p-3">Tahap 2: Uang Gedung</th>
+                  <th className="p-3">Tahap 2: Sarpras</th>
                   <th className="p-3">Total</th>
                   <th className="p-3 pr-4 text-right">Aksi</th>
                 </tr>
@@ -310,11 +350,13 @@ export function BiayaPPDBClient({
                 {data.jenjang.map((j) => {
                   const e = edits[j.id] ?? {
                     pendaftaran: String(j.biayaPendaftaran),
+                    daftarUlang: String(j.biayaDaftarUlang),
                     gedung: String(j.biayaUangGedung),
                     sarpras: String(j.biayaSarpras),
                   }
                   const dirty =
                     Number(e.pendaftaran) !== j.biayaPendaftaran ||
+                    Number(e.daftarUlang) !== j.biayaDaftarUlang ||
                     Number(e.gedung) !== j.biayaUangGedung ||
                     Number(e.sarpras) !== j.biayaSarpras
                   return (
@@ -338,6 +380,27 @@ export function BiayaPPDBClient({
                           }
                           disabled={savingId !== null}
                         />
+                      </td>
+                      <td className="p-3 min-w-[150px]">
+                        <NominalInput
+                          value={e.daftarUlang}
+                          onChange={(v) =>
+                            setEdits((prev) => ({ ...prev, [j.id]: { ...e, daftarUlang: v } }))
+                          }
+                          disabled={savingId !== null}
+                        />
+                        {j.daftarUlangDiatur ? (
+                          <div className="mt-1 text-[11px] text-emerald-700">
+                            Tersimpan
+                            {j.biayaDaftarUlang === 0 && Number(e.daftarUlang) === 0
+                              ? " — daftar ulang gratis"
+                              : ""}
+                          </div>
+                        ) : (
+                          <div className="mt-1 text-[11px] text-amber-700">
+                            Belum disimpan — tahap 2 belum bisa ditagihkan
+                          </div>
+                        )}
                       </td>
                       <td className="p-3 min-w-[150px]">
                         <NominalInput

@@ -406,7 +406,12 @@ export async function createPendaftaran(
       getPengaturanPPDB(),
     ])
     const biayaJenjang = resolveBiayaFromMap(biayaMap, data.jenjangTujuanId, jenjang.nama)
+    // Empat komponen snapshot. Tahap 1 = pendaftaran; tahap 2 = daftar ulang +
+    // uang gedung + sarpras (dibayar setelah LULUS, lihat
+    // src/lib/biaya-ppdb.ts). Keduanya di-snapshot agar perubahan tarif admin
+    // tidak mengubah kewajiban pendaftar yang sudah ada.
     const biayaPendaftaran = biayaJenjang.biayaPendaftaran
+    const biayaDaftarUlang = biayaJenjang.biayaDaftarUlang
     const biayaUangGedung = biayaJenjang.biayaUangGedung
     const biayaSarpras = biayaJenjang.biayaSarpras
 
@@ -428,7 +433,7 @@ export async function createPendaftaran(
     const resumeTokenHash = draftToken ? hashResumeToken(draftToken) : null
 
     type HasilSubmit =
-      | { jenis: "baru"; nomorPendaftaran: string; tokenAkses: string; jenjangNama: string; biaya: { biayaPendaftaran: number; biayaUangGedung: number; biayaSarpras: number } }
+      | { jenis: "baru"; nomorPendaftaran: string; tokenAkses: string; jenjangNama: string; biaya: { biayaPendaftaran: number; biayaDaftarUlang: number; biayaUangGedung: number; biayaSarpras: number } }
       | { jenis: "sudah-ada"; nomorPendaftaran: string }
 
     // Handle Race Condition dengan retry logic untuk record nomorPendaftaran unik
@@ -505,9 +510,18 @@ export async function createPendaftaran(
                 dokFoto: dokFoto,
                 dokLainnya: dokLainnya,
                 status: "MENUNGGU_PEMBAYARAN",
+                // Status awal dua tahap: belum bayar tahap 1, belum ada hasil
+                // seleksi. Tahap 2 tetap terkunci sampai panitia menetapkan LULUS.
+                statusKelulusan: "MENUNGGU_SELEKSI",
+                statusPembayaranTahap1: "BELUM_BAYAR",
+                statusPembayaranTahap2: "BELUM_BAYAR",
                 biayaPendaftaran,
+                biayaDaftarUlang,
                 biayaUangGedung,
                 biayaSarpras,
+                // Tagihan tahap 2 belum dibuat: nominalnya baru final saat
+                // panitia menetapkan LULUS dari konfigurasi admin yang disimpan.
+                biayaTahap2Siap: false,
                 bankNama: pengaturan.bankNama,
                 bankNoRekening: pengaturan.bankNoRekening,
                 bankAtasNama: pengaturan.bankAtasNama,
@@ -539,7 +553,7 @@ export async function createPendaftaran(
               nomorPendaftaran: pendaftaran.nomorPendaftaran,
               tokenAkses,
               jenjangNama: jenjang.nama,
-              biaya: { biayaPendaftaran, biayaUangGedung, biayaSarpras },
+              biaya: { biayaPendaftaran, biayaDaftarUlang, biayaUangGedung, biayaSarpras },
             }
           },
           { timeout: 15000, maxWait: 5000 },
@@ -574,7 +588,10 @@ export async function createPendaftaran(
               namaSiswa: data.namaLengkap,
               jenjangNama: hasil.jenjangNama,
               nomorPendaftaran: hasil.nomorPendaftaran,
+              // Notifikasi tahap 1 HANYA menyebut biaya pendaftaran; komponen
+              // tahap 2 tidak boleh tampil sebagai kewajiban sekarang.
               biayaPendaftaran: hasil.biaya.biayaPendaftaran,
+              biayaDaftarUlang: hasil.biaya.biayaDaftarUlang,
               biayaUangGedung: hasil.biaya.biayaUangGedung,
               biayaSarpras: hasil.biaya.biayaSarpras,
               bankNama: pengaturan.bankNama,

@@ -28,7 +28,11 @@ describe("buildPendaftaranBerhasilEmail", () => {
     })
 
     expect(html).toContain("REG-2026-00042-T7K2")
-    expect(html).toContain("Rp 1.500.000")
+    // Pembayaran dua tahap: email pendaftaran HANYA menagih biaya pendaftaran.
+    expect(html).toContain("Rp 500.000")
+    expect(html).toContain("Pembayaran Tahap 1")
+    expect(html).toContain("TIDAK dibayar sekarang")
+    expect(html).not.toContain("Rp 1.500.000")
     expect(html).toContain("1234 5678 9012")
     expect(html).toContain("wa.me/6281234567890")
     expect(html).not.toContain("<script>")

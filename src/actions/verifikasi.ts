@@ -20,7 +20,12 @@ import {
   ringkasanKanalGagal,
 } from "@/lib/notifikasi-wali";
 import { siswaCocokKelas } from "@/lib/guru-kelas-gender";
-import { requireGuruAdmin } from "@/lib/auth";
+import { requireGuruAdmin, requireRole } from "@/lib/auth";
+import {
+  bolehMenetapkanKelulusan,
+  bolehVerifikasiPembayaranPPDB,
+} from "@/lib/akses-ppdb";
+import { whereTahap } from "@/lib/status-ppdb-tahap";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { getSignedUrl, getSignedUrls } from "@/lib/storage";
 import { generateSecurePassword } from "@/lib/password";
@@ -41,26 +46,53 @@ import { BERKAS_BUCKET } from "@/lib/berkas-siswa-service";
 import { cachedJson } from "@/lib/cache";
 import { toUserFriendlyError, AppError } from "@/lib/prisma-error";
 import { normalizePagination } from "@/lib/pagination";
-import type { ActionResponse, PendaftaranWithRelations } from "@/types";
+import type { ActionResponse } from "@/types";
+import {
+  serializePendaftaranForClient,
+  type PendaftaranClient,
+} from "@/lib/serialize-pendaftaran";
 import { StatusPendaftaran, StatusVerifikasiBukti, Role } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 
+/**
+ * Guard domain verifikasi pendaftaran: akademik penuh + ADMIN_KEUANGAN.
+ *
+ * ADMIN_KEUANGAN perlu MELIHAT daftar dan bukti pembayaran untuk memverifikasi
+ * tahap 1 dan tahap 2. Keputusan akademik (LULUS/TIDAK_LULUS) tetap dijaga
+ * `requireGuruAdmin` di action-nya masing-masing.
+ */
+async function requireAksesVerifikasiPendaftaran() {
+  const user = await requireRole([
+    Role.SUPER_ADMIN,
+    Role.ADMIN_AKADEMIK,
+    Role.ADMIN_KEUANGAN,
+    Role.GURU,
+  ]);
+  // Aturan tunggal dipakai juga oleh layout & tombol client (src/lib/akses-ppdb).
+  if (!bolehVerifikasiPembayaranPPDB(user.role, user.isAdmin)) {
+    throw new AppError("Akses ditolak: Fitur ini hanya untuk admin");
+  }
+  return user;
+}
+
 export async function getPendaftaranList(options?: {
   status?: StatusPendaftaran;
+  /** Filter tahap pembayaran/seleksi (lihat src/lib/status-ppdb-tahap.ts). */
+  tahap?: string;
   search?: string;
   limit?: number;
   page?: number;
   sortBy?: "newest" | "oldest";
 }): Promise<
   ActionResponse<{
-    items: PendaftaranWithRelations[];
+    items: PendaftaranClient[];
     total: number;
     page: number;
     totalPages: number;
   }>
 > {
   try {
-    await requireGuruAdmin();
+    await requireAksesVerifikasiPendaftaran();
 
     // Pagination dibatasi server: limit dari klien dibatasi 1..100 sehingga
     // daftar tidak bisa ditarik seluruhnya dalam satu panggilan.
@@ -76,6 +108,13 @@ export async function getPendaftaranList(options?: {
 
     if (options?.status) {
       whereCondition.status = options.status;
+    }
+
+    // Filter tahap dijalankan di DATABASE, bukan di klien, supaya total dan
+    // pagination ikut benar (bukan hanya 10 baris di halaman ini).
+    const filterTahap = whereTahap(options?.tahap);
+    if (filterTahap) {
+      Object.assign(whereCondition, filterTahap);
     }
 
     if (options?.search) {
@@ -112,7 +151,7 @@ export async function getPendaftaranList(options?: {
       success: true,
       message: "Data pendaftaran berhasil diambil",
       data: {
-        items: items as PendaftaranWithRelations[],
+        items: items.map((item) => serializePendaftaranForClient(item)),
         total,
         page,
         totalPages: Math.ceil(total / limit),
@@ -152,7 +191,7 @@ export async function getPendaftaranRincianStatus(): Promise<
   }>
 > {
   try {
-    await requireGuruAdmin();
+    await requireAksesVerifikasiPendaftaran();
 
     // Cache global 60 detik: angkanya sama untuk semua admin dan dibaca
     // bersamaan dengan getRangkumanAdminHome di dashboard admin.
@@ -225,7 +264,7 @@ export async function getPendaftaranRincianStatus(): Promise<
 
 export async function getPendaftaranDetail(pendaftaranId: string): Promise<
   ActionResponse<{
-    pendaftaran: PendaftaranWithRelations;
+    pendaftaran: PendaftaranClient;
     signedUrls: {
       kartuKeluarga?: string | null;
       akteLahir?: string | null;
@@ -235,7 +274,7 @@ export async function getPendaftaranDetail(pendaftaranId: string): Promise<
   }>
 > {
   try {
-    await requireGuruAdmin();
+    await requireAksesVerifikasiPendaftaran();
 
     const pendaftaran = await prisma.pendaftaran.findUnique({
       where: { id: pendaftaranId, deleted_at: null },
@@ -285,7 +324,7 @@ export async function getPendaftaranDetail(pendaftaranId: string): Promise<
       success: true,
       message: "Detail pendaftaran berhasil diambil",
       data: {
-        pendaftaran: pendaftaran as PendaftaranWithRelations,
+        pendaftaran: serializePendaftaranForClient(pendaftaran),
         signedUrls: {
           kartuKeluarga: signedKK,
           akteLahir: signedAkte,
@@ -541,7 +580,20 @@ export async function verifikasiPendaftaran(
   payload: VerifikasiPendaftaranValues,
 ): Promise<ActionResponse> {
   try {
-    const guruUser = await requireGuruAdmin();
+    const guruUser = await requireAksesVerifikasiPendaftaran();
+
+    // ADMIN_KEUANGAN tidak menetapkan keputusan akademik dan tidak menolak
+    // pendaftaran. Ia hanya boleh MENYELESAIKAN penerimaan final yang
+    // syaratnya sudah lengkap (LULUS + tahap 1 & 2 DITERIMA) — jalur ini
+    // dipanggil otomatis oleh verifikasiPembayaranTahap2.
+    if (
+      !bolehMenetapkanKelulusan(guruUser.role, guruUser.isAdmin) &&
+      payload.status !== "DITERIMA"
+    ) {
+      throw new AppError(
+        "Akses ditolak: admin keuangan hanya dapat memproses penerimaan pembayaran, bukan keputusan seleksi."
+      );
+    }
 
     const validated = verifikasiPendaftaranSchema.safeParse(payload);
     if (!validated.success) {
@@ -677,6 +729,14 @@ export async function verifikasiPendaftaran(
               alasanPenolakan,
               diverifikasiOlehId: guruUser.id,
               waktuVerifikasi: new Date(),
+              // Penolakan membuka kembali pintu banding: bukti pembayaran yang
+              // masih menunggu verifikasi ditandai DITOLAK supaya pendaftar bisa
+              // mengunggah bukti baru. Pembayaran yang SUDAH lunas tidak dibuka
+              // ulang (tidak ada alasan menagih dua kali).
+              ...(pendaftaran.statusPembayaranTahap1 ===
+              "MENUNGGU_VERIFIKASI"
+                ? { statusPembayaranTahap1: "DITOLAK" as const }
+                : {}),
             },
           });
 
@@ -791,6 +851,30 @@ export async function verifikasiPendaftaran(
           success: false,
           message:
             "Bukti pembayaran belum tersedia. Pendaftaran belum dapat diterima.",
+        };
+      }
+
+      // ============ GERBANG PEMBAYARAN DUA TAHAP ============
+      //
+      // Penerimaan final (pembuatan akun) hanya boleh setelah DUA syarat:
+      //   1. panitia menetapkan `statusKelulusan = LULUS`; dan
+      //   2. bukti pembayaran TAHAP 2 sudah diverifikasi
+      //      (`statusPembayaranTahap2 = DITERIMA`).
+      //
+      // Tanpa gerbang ini, satu klik "Terima" pada pembayaran tahap 1 akan
+      // membuat akun dan melewati daftar ulang. Pembayaran tahap 2 diverifikasi
+      // lewat `verifikasiPembayaranTahap2` (src/actions/verifikasi-tahap.ts)
+      // yang menandai tahap 2 DITERIMA lalu memanggil fungsi ini.
+      if (pendaftaran.statusKelulusan !== "LULUS") {
+        return {
+          success: false,
+          message: `Pendaftaran ${pendaftaran.nomorPendaftaran} belum dinyatakan LULUS seleksi. Tetapkan kelulusan lebih dulu; akun tidak dibuat sebelum itu.`,
+        };
+      }
+      if (pendaftaran.statusPembayaranTahap2 !== "DITERIMA") {
+        return {
+          success: false,
+          message: `Pembayaran tahap 2 (daftar ulang, uang gedung, sarpras) belum diverifikasi untuk ${pendaftaran.nomorPendaftaran}. Verifikasi bukti tahap 2 lebih dulu.`,
         };
       }
 

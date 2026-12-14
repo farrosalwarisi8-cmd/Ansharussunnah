@@ -40,10 +40,22 @@ export default async function SuksesPage({ searchParams }: SuksesPageProps) {
     notFound();
   }
 
+  // Pembayaran dua tahap: halaman ini HANYA menagih tahap 1 sampai calon
+  // santri dinyatakan LULUS. Nominal diambil dari snapshot saat mendaftar.
   const biayaPendaftaran = parseFloat(pendaftaran.biayaPendaftaran.toString());
+  const biayaDaftarUlang = parseFloat(pendaftaran.biayaDaftarUlang.toString());
   const biayaUangGedung = parseFloat(pendaftaran.biayaUangGedung.toString());
   const biayaSarpras = parseFloat(pendaftaran.biayaSarpras.toString());
-  const totalBiaya = biayaPendaftaran + biayaUangGedung + biayaSarpras;
+  const totalTahap1 = biayaPendaftaran;
+  const totalTahap2 = biayaDaftarUlang + biayaUangGedung + biayaSarpras;
+  const sudahLulus = pendaftaran.statusKelulusan === "LULUS";
+  // Tagihan tahap 2 hanya tampil bila snapshot biaya sudah dibuat dari
+  // konfigurasi admin yang DISIMPAN (biayaTahap2Siap). Tanpa itu, angka 0
+  // belum tentu "gratis" — bisa berarti panitia belum mengatur biayanya.
+  const tahap2Dibuka = sudahLulus && pendaftaran.biayaTahap2Siap;
+  const tidakLulus = pendaftaran.statusKelulusan === "TIDAK_LULUS";
+  const sudahBayarTahap1 = pendaftaran.statusPembayaranTahap1 === "DITERIMA";
+  const sudahBayarTahap2 = pendaftaran.statusPembayaranTahap2 === "DITERIMA";
 
   // Snapshot rekening & kontak WA saat pendaftaran dibuat; fallback ke
   // pengaturan yang berlaku bila kolom snapshot kosong (pendaftaran lama).
@@ -97,8 +109,15 @@ export default async function SuksesPage({ searchParams }: SuksesPageProps) {
             Pendaftaran Berhasil!
           </h1>
           <p className="text-gray-500">
-            Data pendaftaran Anda telah kami terima. Silakan selesaikan
-            pembayaran untuk melanjutkan proses verifikasi.
+            {tidakLulus
+              ? "Maaf, calon santri dinyatakan tidak lulus seleksi. Terima kasih telah mengikuti proses pendaftaran."
+              : sudahBayarTahap2
+                ? "Selamat, calon santri telah LULUS dan pembayaran tahap 2 sudah diterima. Pendaftaran selesai."
+                : sudahLulus
+                  ? "Selamat, calon santri LULUS seleksi. Selesaikan pembayaran tahap 2 (daftar ulang) untuk penerimaan final."
+                  : sudahBayarTahap1
+                    ? "Pembayaran tahap 1 Anda sudah diterima. Panitia akan melakukan seleksi."
+                    : "Data pendaftaran Anda telah kami terima. Silakan selesaikan pembayaran tahap 1 (biaya pendaftaran) untuk melanjutkan proses seleksi."}
           </p>
         </div>
 
@@ -120,8 +139,21 @@ export default async function SuksesPage({ searchParams }: SuksesPageProps) {
 
         {/* Status */}
         <div className="flex justify-center mb-6">
-          <Badge variant="warning" className="text-sm px-4 py-1.5">
-            {pendaftaran.status.replace(/_/g, " ")}
+          <Badge
+            variant={sudahLulus || sudahBayarTahap2 ? "success" : "warning"}
+            className="text-sm px-4 py-1.5"
+          >
+            {tidakLulus
+              ? "TIDAK LULUS SELEKSI"
+              : sudahBayarTahap2
+                ? "DITERIMA"
+                : sudahLulus
+                  ? "LULUS — MENUNGGU DAFTAR ULANG"
+                  : sudahBayarTahap1
+                    ? "MENUNGGU SELEKSI PANITIA"
+                    : pendaftaran.status === "MENUNGGU_VERIFIKASI"
+                      ? "MENUNGGU VERIFIKASI TAHAP 1"
+                      : "MENUNGGU PEMBAYARAN TAHAP 1"}
           </Badge>
         </div>
 
@@ -155,42 +187,85 @@ export default async function SuksesPage({ searchParams }: SuksesPageProps) {
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="bg-blue-50 rounded-xl p-5">
-                  <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center justify-between mb-3 gap-3">
                     <span className="text-gray-600 font-medium">
-                      Total yang Harus Ditransfer
+                      {sudahBayarTahap2
+                        ? "Pembayaran Tahap 2 — Sudah Diterima"
+                        : tahap2Dibuka
+                          ? "Pembayaran Tahap 2 — Daftar Ulang"
+                          : sudahBayarTahap1
+                            ? "Pembayaran Tahap 1 — Sudah Diterima"
+                            : "Pembayaran Tahap 1 — Biaya Pendaftaran"}
                     </span>
                     <span className="text-2xl font-bold text-primary">
-                      {formatCurrency(totalBiaya)}
+                      {formatCurrency(tahap2Dibuka ? totalTahap2 : totalTahap1)}
                     </span>
                   </div>
 
-                  {/* Rincian per komponen (snapshot saat pendaftaran dibuat) */}
+                  {/* Rincian per komponen (snapshot saat pendaftaran dibuat).
+                      Komponen tahap 2 hanya tampil sebagai rincian nominal saat
+                      tahap 2 memang sudah dibuka (calon santri LULUS). */}
+                  {sudahBayarTahap2 && (
+                    <p className="mb-3 rounded-lg bg-emerald-50 p-2.5 text-xs text-emerald-800">
+                      Pembayaran tahap 2 sudah diterima dan diverifikasi. Tidak
+                      perlu transfer lagi. Kredensial akun wali &amp; santri
+                      dikirim setelah penerimaan final selesai.
+                    </p>
+                  )}
+
                   <div className="border-t border-blue-200 pt-3 space-y-1.5">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-500">Biaya Pendaftaran</span>
-                      <span className="font-medium text-gray-700">
-                        {formatCurrency(biayaPendaftaran)}
-                      </span>
-                    </div>
-                    {biayaUangGedung > 0 && (
+                    {tahap2Dibuka ? (
+                      <>
+                        {/* Nilai 0 tetap ditampilkan sebagai "Gratis" agar wali
+                            tidak mengira sistem error. */}
+                        <div className="flex justify-between text-sm">
+                          <span className="text-gray-500">Daftar Ulang</span>
+                          <span className="font-medium text-gray-700">
+                            {biayaDaftarUlang > 0
+                              ? formatCurrency(biayaDaftarUlang)
+                              : "Gratis"}
+                          </span>
+                        </div>
+                        {biayaUangGedung > 0 && (
+                          <div className="flex justify-between text-sm">
+                            <span className="text-gray-500">Uang Gedung</span>
+                            <span className="font-medium text-gray-700">
+                              {formatCurrency(biayaUangGedung)}
+                            </span>
+                          </div>
+                        )}
+                        {biayaSarpras > 0 && (
+                          <div className="flex justify-between text-sm">
+                            <span className="text-gray-500">
+                              Sarana Prasarana (Sarpras)
+                            </span>
+                            <span className="font-medium text-gray-700">
+                              {formatCurrency(biayaSarpras)}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    ) : (
                       <div className="flex justify-between text-sm">
-                        <span className="text-gray-500">Uang Gedung</span>
+                        <span className="text-gray-500">Biaya Pendaftaran</span>
                         <span className="font-medium text-gray-700">
-                          {formatCurrency(biayaUangGedung)}
-                        </span>
-                      </div>
-                    )}
-                    {biayaSarpras > 0 && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-500">
-                          Sarana Prasarana (Sarpras)
-                        </span>
-                        <span className="font-medium text-gray-700">
-                          {formatCurrency(biayaSarpras)}
+                          {formatCurrency(biayaPendaftaran)}
                         </span>
                       </div>
                     )}
                   </div>
+
+                  {!tahap2Dibuka && (
+                    <p className="mt-3 rounded-lg bg-white p-3 text-xs text-gray-500">
+                      Biaya daftar ulang, uang gedung, dan sarana prasarana
+                      {totalTahap2 > 0
+                        ? ` (total ${formatCurrency(totalTahap2)})`
+                        : ""}{" "}
+                      <strong>tidak dibayar sekarang</strong>. Biaya itu adalah
+                      tahap 2 dan baru ditagih setelah calon santri dinyatakan
+                      LULUS seleksi.
+                    </p>
+                  )}
 
                   <div className="border-t border-blue-200 pt-3 mt-3 space-y-2">
                     <p className="text-sm text-gray-600">
@@ -236,7 +311,16 @@ export default async function SuksesPage({ searchParams }: SuksesPageProps) {
                   <ul className="text-sm text-amber-700 space-y-1 list-disc list-inside">
                     <li>
                       Transfer sesuai nominal:{" "}
-                      <strong>{formatCurrency(totalBiaya)}</strong>
+                      <strong>
+                        {formatCurrency(sudahLulus ? totalTahap2 : totalTahap1)}
+                      </strong>
+                    </li>
+                    <li>
+                      Keterangan transfer:{" "}
+                      <strong>
+                        {pendaftaran.nomorPendaftaran}
+                        {sudahLulus ? "-TAHAP2" : ""}
+                      </strong>
                     </li>
                     <li>
                       Gunakan nomor pendaftaran{" "}

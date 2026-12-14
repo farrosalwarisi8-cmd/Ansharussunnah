@@ -17,6 +17,7 @@ import {
   REKENING_PPDB_DEFAULT,
   resolveBiayaJenjang,
   type BiayaPPDB,
+  type BiayaPPDBResolved,
 } from "@/lib/biaya-ppdb"
 
 const CACHE_KEY_PENGATURAN = "ref:ppdb:pengaturan"
@@ -42,6 +43,7 @@ type BiayaJenjangRow = {
   id: string
   nama: string
   biayaPendaftaranPPDB: Prisma.Decimal | null
+  biayaDaftarUlang: Prisma.Decimal | null
   biayaUangGedung: Prisma.Decimal | null
   biayaSarpras: Prisma.Decimal | null
 }
@@ -82,10 +84,14 @@ export function resolveBiayaFromMap(
   map: Record<string, BiayaPPDB>,
   jenjangId: string,
   namaJenjang: string
-): BiayaPPDB {
-  if (map[jenjangId]) return map[jenjangId]
+): BiayaPPDBResolved {
+  if (map[jenjangId]) {
+    // Peta dari getBiayaPPDBPerJenjang sudah membawa penanda konfigurasi.
+    return map[jenjangId] as BiayaPPDBResolved
+  }
   return resolveBiayaJenjang(namaJenjang, {
     biayaPendaftaranPPDB: null,
+    biayaDaftarUlang: null,
     biayaUangGedung: null,
     biayaSarpras: null,
   })
@@ -110,6 +116,7 @@ export async function getBiayaPPDBPerJenjang(): Promise<
             id: true,
             nama: true,
             biayaPendaftaranPPDB: true,
+            biayaDaftarUlang: true,
             biayaUangGedung: true,
             biayaSarpras: true,
           },
@@ -120,6 +127,7 @@ export async function getBiayaPPDBPerJenjang(): Promise<
     for (const row of rows) {
       map[row.id] = resolveBiayaJenjang(row.nama, {
         biayaPendaftaranPPDB: row.biayaPendaftaranPPDB != null ? row.biayaPendaftaranPPDB.toString() : null,
+        biayaDaftarUlang: row.biayaDaftarUlang != null ? row.biayaDaftarUlang.toString() : null,
         biayaUangGedung: row.biayaUangGedung != null ? row.biayaUangGedung.toString() : null,
         biayaSarpras: row.biayaSarpras != null ? row.biayaSarpras.toString() : null,
       })

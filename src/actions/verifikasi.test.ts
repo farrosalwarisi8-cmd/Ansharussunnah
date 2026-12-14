@@ -62,6 +62,14 @@ vi.mock("@/lib/auth", () => ({
     email: "guru@sekolah.sch.id",
     role: "GURU",
   }),
+  // Guard baca verifikasi-pendaftaran memakai requireRole (ADMIN_KEUANGAN
+  // boleh melihat daftar & bukti). Default mock: guru admin.
+  requireRole: vi.fn().mockResolvedValue({
+    id: "guru-1",
+    email: "guru@sekolah.sch.id",
+    role: "GURU",
+    isAdmin: true,
+  }),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -150,6 +158,7 @@ import {
   verifikasiPendaftaran,
 } from "@/actions/verifikasi";
 import { sendEmail, sendPendaftaranDitolakEmail } from "@/lib/email";
+import { requireRole } from "@/lib/auth";
 import { resetRiwayatIdempotencyWhatsapp } from "@/lib/whatsapp";
 
 // Hermetik: test yang mengisi FONNTE_TOKEN sendiri WAJIB mengembalikan
@@ -204,6 +213,11 @@ const pendaftaranWithEmis = {
   kelasTujuanId: "kelas-1",
   buktiTransfer: [{ id: "bt-1" }],
   status: "MENUNGGU_VERIFIKASI",
+  // Pembayaran dua tahap: fixture ini mewakili pendaftaran yang SUDAH lulus dan
+  // sudah membayar tahap 2, sehingga penerimaan final (pembuatan akun) sah.
+  statusKelulusan: "LULUS",
+  statusPembayaranTahap1: "DITERIMA",
+  statusPembayaranTahap2: "DITERIMA",
 };
 
 const pendaftaranMinimal = {
@@ -240,9 +254,20 @@ const pendaftaranMinimal = {
   kelasTujuanId: null,
   buktiTransfer: [{ id: "bt-2" }],
   status: "MENUNGGU_VERIFIKASI",
+  statusKelulusan: "LULUS",
+  statusPembayaranTahap1: "DITERIMA",
+  statusPembayaranTahap2: "DITERIMA",
+};
+
+// Fixture WNA juga butuh status dua tahap agar penerimaan final lolos gerbang.
+const pendaftaranWnaDenganTahap = {
+  statusKelulusan: "LULUS" as const,
+  statusPembayaranTahap1: "DITERIMA" as const,
+  statusPembayaranTahap2: "DITERIMA" as const,
 };
 
 const pendaftaranWna = {
+  ...pendaftaranWnaDenganTahap,
   id: "pend-3",
   nomorPendaftaran: "REG-2026-00003",
   namaLengkap: "Ahmad Al-Farisi",
@@ -1106,6 +1131,25 @@ describe("verifikasiPendaftaran — DITOLAK", () => {
     expect(result.message).toContain("DITOLAK");
     expect(mockPendaftaranUpdateMany).toHaveBeenCalledOnce();
     expect(mockBuktiTransferUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("ADMIN_KEUANGAN tidak boleh menolak pendaftaran (guard server)", async () => {
+    mockPendaftaranFindUnique.mockResolvedValue(pendaftaranWithEmis);
+    vi.mocked(requireRole).mockResolvedValueOnce({
+      id: "keu-1",
+      email: "keuangan@sekolah.sch.id",
+      role: "ADMIN_KEUANGAN",
+      isAdmin: true,
+    } as never);
+
+    const result = await verifikasiPendaftaran({
+      pendaftaranId: "pend-1",
+      status: "DITOLAK",
+      alasanPenolakan: "Dokumen tidak sesuai",
+    });
+
+    expect(result.success).toBe(false);
+    expect(mockPrismaTransaction).not.toHaveBeenCalled();
   });
 
   it("harus gagal menolak tanpa alasanPenolakan", async () => {

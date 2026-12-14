@@ -24,12 +24,20 @@ import Link from "next/link";
 // tidak sampai mengisi form yang pasti ditolak.
 export function UploadBuktiForm({
   nomorPendaftaran,
+  tahapPembayaran = "TAHAP_1",
+  nominalDiharapkan,
 }: {
   nomorPendaftaran: string;
+  /** Tahap yang sedang dibuka. Ditentukan SERVER, bukan pilihan browser. */
+  tahapPembayaran?: "TAHAP_1" | "TAHAP_2";
+  nominalDiharapkan?: number;
 }) {
   const router = useRouter();
 
   const [files, setFiles] = React.useState<File[]>([]);
+  // Nominal yang dilaporkan pendaftar (opsional, hanya klaim — admin tetap
+  // memeriksa gambar bukti). Server menyimpan nilainya untuk membantu cocokkan.
+  const [nominalDibayar, setNominalDibayar] = React.useState("");
   const [tokenAkses, setTokenAksesState] = React.useState("");
   const [isUploading, setIsUploading] = React.useState(false);
   // Tahap yang sedang berjalan (lihat catatan di upload-dokumen-form.tsx).
@@ -78,6 +86,10 @@ export function UploadBuktiForm({
       const formData = new FormData();
       formData.append("nomorPendaftaran", nomorPendaftaran);
       formData.append("tokenAkses", tokenAkses);
+      formData.append("tahapPembayaran", tahapPembayaran);
+      if (nominalDibayar.trim()) {
+        formData.append("nominalDibayar", nominalDibayar.trim());
+      }
       formData.append("file", berkasSiap);
 
       const result = await uploadBuktiTransferPendaftaran(formData);
@@ -144,7 +156,11 @@ export function UploadBuktiForm({
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-lg">Upload Bukti Transfer</CardTitle>
+            <CardTitle className="text-lg">
+              {tahapPembayaran === "TAHAP_2"
+                ? "Upload Bukti Pembayaran Tahap 2 (Daftar Ulang)"
+                : "Upload Bukti Pembayaran Tahap 1 (Biaya Pendaftaran)"}
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
             {error && (
@@ -155,6 +171,39 @@ export function UploadBuktiForm({
                 {error}
               </div>
             )}
+
+            {typeof nominalDiharapkan === "number" && nominalDiharapkan > 0 && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+                Nominal yang harus dibayar pada tahap ini:{" "}
+                <strong>
+                  {new Intl.NumberFormat("id-ID", {
+                    style: "currency",
+                    currency: "IDR",
+                    maximumFractionDigits: 0,
+                  }).format(nominalDiharapkan)}
+                </strong>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="nominal-dibayar">
+                Nominal yang Anda transfer (opsional)
+              </Label>
+              <Input
+                id="nominal-dibayar"
+                type="text"
+                inputMode="numeric"
+                value={nominalDibayar}
+                onChange={(e) =>
+                  setNominalDibayar(e.target.value.replace(/\D/g, "").slice(0, 9))
+                }
+                placeholder="Contoh: 100000"
+              />
+              <p className="text-xs leading-relaxed text-slate-500">
+                Membantu panitia mencocokkan. Keputusan tetap dari pemeriksaan
+                bukti transfer.
+              </p>
+            </div>
 
             <div className="space-y-1.5">
               <Label htmlFor="token-akses">Token Akses Pendaftaran</Label>

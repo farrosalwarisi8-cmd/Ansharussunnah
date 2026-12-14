@@ -73,6 +73,12 @@ vi.mock("@/lib/auth", () => ({
     email: "guru@sekolah.sch.id",
     role: "GURU",
   }),
+  requireRole: vi.fn().mockResolvedValue({
+    id: "guru-1",
+    email: "guru@sekolah.sch.id",
+    role: "GURU",
+    isAdmin: true,
+  }),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -170,6 +176,11 @@ function setupBaseMocks() {
     buktiTransfer: [{ id: "bt-1" }],
     status: "MENUNGGU_VERIFIKASI",
     kontakWaliDikonfirmasiAt: null,
+    // Penerimaan final hanya sah setelah LULUS dan pembayaran tahap 2
+    // diverifikasi — lihat gerbang dua tahap di verifikasiPendaftaran.
+    statusKelulusan: "LULUS",
+    statusPembayaranTahap1: "DITERIMA",
+    statusPembayaranTahap2: "DITERIMA",
   });
   mockPendaftaranFindFirst.mockReset().mockResolvedValue(null);
   mockPendaftaranUpdate.mockReset().mockResolvedValue({});

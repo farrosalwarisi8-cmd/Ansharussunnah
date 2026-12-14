@@ -12,7 +12,8 @@ import {
   type KelasFormValues,
   type UpdateKelasFormValues,
 } from "@/lib/validations/jenjang-kelas"
-import type { ActionResponse, JenjangWithKelas, KelasWithRelations } from "@/types"
+import type { ActionResponse, JenjangWithKelasClient, KelasClient } from "@/types"
+import { serializeJenjangForClient, serializeKelasForClient } from "@/lib/serialize-pendaftaran"
 import { guruCocokKelas } from "@/lib/guru-kelas-gender"
 import { revalidatePath } from "next/cache"
 import { cachedJson, invalidateCache, CACHE_TTL_REF } from "@/lib/cache"
@@ -79,7 +80,7 @@ export async function getJenjangDenganKelas(): Promise<
 /**
  * Mengambil seluruh daftar jenjang (aktif maupun non-aktif) untuk dashboard Guru
  */
-export async function getAdminJenjangList(): Promise<ActionResponse<JenjangWithKelas[]>> {
+export async function getAdminJenjangList(): Promise<ActionResponse<JenjangWithKelasClient[]>> {
   try {
     await requireGuruAdmin()
 
@@ -108,7 +109,14 @@ export async function getAdminJenjangList(): Promise<ActionResponse<JenjangWithK
     return {
       success: true,
       message: "Daftar jenjang berhasil diambil",
-      data: jenjangs as JenjangWithKelas[],
+      data: jenjangs
+        .map((j) => ({
+          ...serializeJenjangForClient(j),
+          kelas: j.kelas.map((k) => ({
+            ...k,
+            jenjang: serializeJenjangForClient(k.jenjang),
+          })),
+        })) as JenjangWithKelasClient[],
     }
   } catch (error: unknown) {
     return {
@@ -288,7 +296,7 @@ export async function deleteJenjang(id: string): Promise<ActionResponse> {
 /**
  * Mengambil seluruh daftar kelas beserta guru wali kelas
  */
-export async function getAdminKelasList(): Promise<ActionResponse<KelasWithRelations[]>> {
+export async function getAdminKelasList(): Promise<ActionResponse<KelasClient[]>> {
   try {
     await requireGuruAdmin()
 
@@ -313,7 +321,7 @@ export async function getAdminKelasList(): Promise<ActionResponse<KelasWithRelat
     return {
       success: true,
       message: "Daftar kelas berhasil dimuat",
-      data: kelas as KelasWithRelations[],
+      data: kelas.map((k) => serializeKelasForClient(k)) as KelasClient[],
     }
   } catch (error: unknown) {
     return {

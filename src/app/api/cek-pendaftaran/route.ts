@@ -92,6 +92,11 @@ export async function GET(request: NextRequest) {
           // Nama dimaskir untuk mengurangi ekspos PII di endpoint publik.
           namaLengkap: maskName(pendaftaran.namaLengkap),
           status: pendaftaran.status,
+          // Status dua tahap: hanya label status, bukan nominal atau data
+          // pribadi. Dipakai halaman cek status untuk menampilkan tahap aktif.
+          statusKelulusan: pendaftaran.statusKelulusan,
+          statusPembayaranTahap1: pendaftaran.statusPembayaranTahap1,
+          statusPembayaranTahap2: pendaftaran.statusPembayaranTahap2,
           jenjangTujuan: pendaftaran.jenjangTujuan.nama,
           kelasTujuan: pendaftaran.kelasTujuan?.nama || null,
           // alasanPenolakan dipertahankan: ini data milik pendaftar sendiri

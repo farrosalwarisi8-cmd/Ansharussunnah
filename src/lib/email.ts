@@ -466,9 +466,12 @@ export function buildPendaftaranBerhasilEmail(params: {
   namaSiswa: string
   nomorPendaftaran: string
   jenjangNama: string
+  /** Tahap 1 — satu-satunya nominal yang ditagih saat mendaftar. */
   biayaPendaftaran: number
-  biayaUangGedung: number
-  biayaSarpras: number
+  /** Tahap 2 (informasi saja, dibayar setelah LULUS). */
+  biayaDaftarUlang?: number
+  biayaUangGedung?: number
+  biayaSarpras?: number
   bankNama: string
   bankNoRekening: string
   bankAtasNama: string
@@ -490,18 +493,15 @@ export function buildPendaftaranBerhasilEmail(params: {
   const cekStatusUrl = escapeHtml(params.cekStatusUrl)
 
   const rupiah = (n: number) => "Rp " + n.toLocaleString("id-ID")
-  const totalBiaya =
-    params.biayaPendaftaran + params.biayaUangGedung + params.biayaSarpras
+  // Hanya tahap 1 yang ditagih di email ini. Komponen tahap 2 sengaja tidak
+  // ditampilkan sebagai kewajiban: nominalnya baru berlaku setelah LULUS.
+  const totalBiaya = params.biayaPendaftaran
+  const totalTahap2 =
+    (params.biayaDaftarUlang ?? 0) +
+    (params.biayaUangGedung ?? 0) +
+    (params.biayaSarpras ?? 0)
 
-  const rincianBiaya = [
-    `<p style="margin: 2px 0; display: flex; justify-content: space-between; gap: 16px;"><span style="color: #475569;">Biaya Pendaftaran</span><span style="font-weight: bold;">${rupiah(params.biayaPendaftaran)}</span></p>`,
-    params.biayaUangGedung > 0
-      ? `<p style="margin: 2px 0; display: flex; justify-content: space-between; gap: 16px;"><span style="color: #475569;">Uang Gedung</span><span style="font-weight: bold;">${rupiah(params.biayaUangGedung)}</span></p>`
-      : "",
-    params.biayaSarpras > 0
-      ? `<p style="margin: 2px 0; display: flex; justify-content: space-between; gap: 16px;"><span style="color: #475569;">Sarana Prasarana</span><span style="font-weight: bold;">${rupiah(params.biayaSarpras)}</span></p>`
-      : "",
-  ].join("")
+  const rincianBiaya = `<p style="margin: 2px 0; color: #475569; font-size: 13px;">Pembayaran Tahap 1 — Biaya Pendaftaran</p>`
 
   const waNomor = params.kontakWa.replace(/\D/g, "")
   const waLink = `https://wa.me/${waNomor}`
@@ -532,15 +532,24 @@ export function buildPendaftaranBerhasilEmail(params: {
           <p style="margin: 0; color: #92400e; font-size: 14px;">Pendaftaran Anda <strong>belum dapat diverifikasi</strong> admin sampai langkah-langkah di bawah ini selesai.</p>
         </div>
 
-        <h3 style="color: #333; margin-bottom: 4px;">1&#41; Transfer biaya pendaftaran</h3>
+        <h3 style="color: #333; margin-bottom: 4px;">1&#41; Transfer Pembayaran Tahap 1 — Biaya Pendaftaran</h3>
         <div style="background: #f8fafc; border-radius: 8px; padding: 16px; margin: 12px 0;">
-          <p style="margin: 0 0 8px 0; color: #475569; font-size: 14px;">Total yang harus ditransfer:</p>
+          <p style="margin: 0 0 8px 0; color: #475569; font-size: 14px;">Total yang harus ditransfer sekarang:</p>
           <p style="margin: 0 0 10px 0; font-size: 24px; font-weight: bold; color: #1e40af;">${rupiah(totalBiaya)}</p>
           ${rincianBiaya}
           <p style="margin: 12px 0 4px 0; border-top: 1px solid #e2e8f0; padding-top: 12px; color: #475569; font-size: 14px;">Transfer ke rekening:</p>
           <p style="margin: 2px 0; font-size: 18px; font-weight: bold; letter-spacing: 2px; font-family: monospace; color: #0f172a;">${bankNoRekening}</p>
           <p style="margin: 2px 0; color: #475569; font-size: 14px;">${bankNama} — a.n. ${bankAtasNama}</p>
           <p style="margin: 10px 0 0 0; color: #475569; font-size: 14px;">Cantumkan nomor pendaftaran <strong>${nomorPendaftaran}</strong> sebagai keterangan transfer.</p>
+        </div>
+        <div style="background: #eff6ff; border-radius: 8px; padding: 14px; margin: 12px 0;">
+          <p style="margin: 0; color: #1e3a8a; font-size: 13px;">
+            Biaya daftar ulang, uang gedung, dan sarana prasarana (tahap 2)
+            ${totalTahap2 > 0 ? `sekitar <strong>${rupiah(totalTahap2)}</strong> ` : ""}
+            <strong>TIDAK dibayar sekarang</strong>. Biaya itu baru dibayar setelah
+            calon santri dinyatakan <strong>LULUS</strong> seleksi. Nominalnya
+            akan kami kirimkan bersama pengumuman kelulusan.
+          </p>
         </div>
 
         <h3 style="color: #333; margin-bottom: 4px;">2&#41; Unggah bukti transfer</h3>
@@ -611,6 +620,8 @@ export function buildPendaftaranDitolakEmail(params: {
   catatanAdmin: string | null
   kontakWa: string
   daftarUlangUrl: string
+  /** Bila diisi, subjek/isi menyebut tahap pembayaran yang ditolak. */
+  tahapPembayaran?: "TAHAP_1" | "TAHAP_2"
 }): string {
   const namaOrangTua = escapeHtml(params.namaOrangTua)
   const namaSiswa = escapeHtml(params.namaSiswa)
@@ -630,9 +641,21 @@ export function buildPendaftaranDitolakEmail(params: {
     <head><meta charset="UTF-8"></head>
     <body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background: #f5f5f5;">
       <div style="background: white; border-radius: 12px; padding: 30px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
-        <h2 style="color: #b91c1c; margin-top: 0;">Pendaftaran Belum Diterima</h2>
+        <h2 style="color: #b91c1c; margin-top: 0;">${
+          params.tahapPembayaran
+            ? `Bukti Pembayaran ${params.tahapPembayaran === "TAHAP_2" ? "Tahap 2" : "Tahap 1"} Belum Diterima`
+            : "Pendaftaran Belum Diterima"
+        }</h2>
         <p>Assalamu&rsquo;alaikum, <strong>${namaOrangTua}</strong>,</p>
-        <p>Kami informasikan bahwa pendaftaran untuk <strong>${namaSiswa}</strong> dengan nomor <strong>${nomorPendaftaran}</strong> <strong style="color: #b91c1c;">belum dapat diterima</strong> pada gelombang pendaftaran ini.</p>
+        ${
+          params.tahapPembayaran
+            ? `<p>Bukti <strong>${
+                params.tahapPembayaran === "TAHAP_2"
+                  ? "pembayaran tahap 2 (daftar ulang, uang gedung, sarpras)"
+                  : "pembayaran tahap 1 (biaya pendaftaran)"
+              }</strong> untuk <strong>${namaSiswa}</strong> dengan nomor <strong>${nomorPendaftaran}</strong> <strong style="color: #b91c1c;">belum dapat kami terima</strong>.</p>`
+            : `<p>Kami informasikan bahwa pendaftaran untuk <strong>${namaSiswa}</strong> dengan nomor <strong>${nomorPendaftaran}</strong> <strong style="color: #b91c1c;">belum dapat diterima</strong> pada gelombang pendaftaran ini.</p>`
+        }
 
         <div style="background: #fef2f2; border-left: 4px solid #dc2626; border-radius: 8px; padding: 16px; margin: 20px 0;">
           <p style="margin: 0 0 6px 0; color: #991b1b;"><strong>Alasan Penolakan</strong></p>
@@ -760,7 +783,7 @@ export function buildPasswordDiubahEmail(params: {
   `
 }
 
-function getBaseUrl(): string {
+export function getBaseUrl(): string {
   return (
     process.env.NEXT_PUBLIC_APP_URL || "https://anshorussunnah.com"
   ).replace(/\/+$/, "")
@@ -826,15 +849,23 @@ export async function sendPendaftaranDitolakEmail(params: {
   alasanPenolakan: string
   catatanAdmin: string | null
   kontakWa: string
+  tahapPembayaran?: "TAHAP_1" | "TAHAP_2"
+  /** Diisi untuk penolakan per bukti; memisahkan kunci idempotency per tahap. */
+  buktiId?: string
 }) {
-  const { nomorPendaftaran, emailOrangTua, namaSiswa, ...rest } = params
+  const { nomorPendaftaran, emailOrangTua, namaSiswa, buktiId, ...rest } = params
 
   return sendEmail({
     to: emailOrangTua,
     jenisEmail: "pendaftaran_ditolak",
-    // Kunci idempotency: sekali ditolak, email hanya dibuat sekali.
-    idempotencyKey: `pendaftaran-ditolak:${nomorPendaftaran}`,
-    subject: `Pendaftaran ${nomorPendaftaran} Belum Diterima — ${namaSiswa}`,
+    // Kunci idempotency: sekali ditolak, email hanya dibuat sekali — atau sekali
+    // per bukti bila penolakan berasal dari verifikasi tahap tertentu.
+    idempotencyKey: buktiId
+      ? `pembayaran-ditolak:${nomorPendaftaran}:${buktiId}`
+      : `pendaftaran-ditolak:${nomorPendaftaran}`,
+    subject: params.tahapPembayaran
+      ? `Bukti Pembayaran ${params.tahapPembayaran === "TAHAP_2" ? "Tahap 2" : "Tahap 1"} Belum Diterima — ${nomorPendaftaran}`
+      : `Pendaftaran ${nomorPendaftaran} Belum Diterima — ${namaSiswa}`,
     html: buildPendaftaranDitolakEmail({
       ...rest,
       namaSiswa,

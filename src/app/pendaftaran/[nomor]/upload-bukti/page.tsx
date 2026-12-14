@@ -26,6 +26,14 @@ export default async function UploadBuktiPage({ params }: UploadBuktiPageProps) 
       nomorPendaftaran: true,
       status: true,
       tokenAksesExpiraAt: true,
+      statusKelulusan: true,
+      statusPembayaranTahap1: true,
+      statusPembayaranTahap2: true,
+      biayaPendaftaran: true,
+      biayaDaftarUlang: true,
+      biayaUangGedung: true,
+      biayaSarpras: true,
+      biayaTahap2Siap: true,
     },
   })
 
@@ -39,21 +47,46 @@ export default async function UploadBuktiPage({ params }: UploadBuktiPageProps) 
   const tokenMasihBerlaku = isTokenAksesBelumKedaluwarsa(
     pendaftaran.tokenAksesExpiraAt
   )
-  // MENUNGGU_PEMBAYARAN & DITOLAK boleh: pada DITOLAK bukti baru bisa
-  // menghidupkan kembali pendaftaran, sama seperti di server action.
-  const statusBolehUpload =
-    pendaftaran.status === "MENUNGGU_PEMBAYARAN" ||
-    pendaftaran.status === "DITOLAK"
-  const uploadTerbuka = tokenMasihBerlaku && statusBolehUpload
+  // ============ PEMBAYARAN DUA TAHAP ============
+  //
+  // Tahap 1 (biaya pendaftaran) terbuka selama belum lunas/menunggu verifikasi.
+  // Tahap 2 (daftar ulang + gedung + sarpras) hanya terbuka setelah panitia
+  // menetapkan LULUS. Server action tetap memeriksa ulang semua ini; pemeriksaan
+  // di sini hanya agar pengguna tidak mengisi form yang pasti ditolak.
+  const final = pendaftaran.status === "DITERIMA"
+  const bolehTahap1 =
+    !final &&
+    pendaftaran.statusPembayaranTahap1 !== "DITERIMA" &&
+    pendaftaran.statusPembayaranTahap1 !== "MENUNGGU_VERIFIKASI"
+  const bolehTahap2 =
+    !final &&
+    pendaftaran.statusKelulusan === "LULUS" &&
+    // Nominal tahap 2 harus sudah di-snapshot dari konfigurasi admin yang
+    // disimpan; tanpa itu tagihan belum boleh ditagihkan/diupload.
+    pendaftaran.biayaTahap2Siap &&
+    pendaftaran.statusPembayaranTahap2 !== "DITERIMA" &&
+    pendaftaran.statusPembayaranTahap2 !== "MENUNGGU_VERIFIKASI"
+
+  const tahap = bolehTahap1 ? "TAHAP_1" : bolehTahap2 ? "TAHAP_2" : null
+  const nominalDiharapkan = tahap
+    ? tahap === "TAHAP_1"
+      ? Number(pendaftaran.biayaPendaftaran)
+      : Number(pendaftaran.biayaDaftarUlang) +
+        Number(pendaftaran.biayaUangGedung) +
+        Number(pendaftaran.biayaSarpras)
+    : 0
+  const uploadTerbuka = tokenMasihBerlaku && tahap !== null
 
   const pesanTerkunci = !tokenMasihBerlaku
     ? "Masa berlaku akses pendaftaran sudah habis (90 hari). Silakan hubungi panitia PPDB untuk lebih lanjut."
-    : "Pendaftaran sudah diproses panitia, jadi tidak lagi bisa diunggah lewat halaman ini."
+    : "Tidak ada pembayaran yang sedang dibuka untuk pendaftaran ini. Bila bukti Anda sedang diperiksa panitia, mohon tunggu hasilnya."
 
   if (uploadTerbuka) {
     return (
       <UploadBuktiForm
         nomorPendaftaran={pendaftaran.nomorPendaftaran}
+        tahapPembayaran={tahap}
+        nominalDiharapkan={nominalDiharapkan}
       />
     )
   }

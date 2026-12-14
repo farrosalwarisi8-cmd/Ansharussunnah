@@ -198,6 +198,7 @@ export function getNavItems(role: Role, isAdmin: boolean): NavItem[] {
         { title: "Kelola Keuangan", href: "/dashboard/keuangan", icon: DollarSign, isPrimaryMobile: true, mobileTitle: "Keuangan" },
         { title: "Tagihan Siswa", href: "/dashboard/tagihan", icon: CreditCard, isPrimaryMobile: true, mobileTitle: "Tagihan" },
         { title: "Daftar Siswa", href: "/dashboard/daftar-siswa", icon: Users2, isPrimaryMobile: true, mobileTitle: "Siswa" },
+        { title: "Verifikasi Pendaftar", href: "/dashboard/verifikasi-pendaftaran", icon: UserCheck },
         { title: "Biaya PPDB", href: "/dashboard/biaya-ppdb", icon: Wallet },
         { title: "Email Outbox", href: "/dashboard/email-outbox", icon: Mail, adminOnly: true },
       ]

@@ -94,6 +94,11 @@ function rupiah(n: number): string {
   return "Rp " + n.toLocaleString("id-ID")
 }
 
+/** Daftar ulang 0 berarti GRATIS — jangan tampilkan "Rp 0" yang membingungkan. */
+function rupiahAtauGratis(n: number): string {
+  return n > 0 ? rupiah(n) : "Gratis"
+}
+
 // ============================================================
 // Template: pendaftaran berhasil dibuat
 // ============================================================
@@ -103,9 +108,12 @@ export function buildPendaftaranBerhasilWhatsapp(params: {
   namaSiswa: string
   nomorPendaftaran: string
   jenjangNama: string
+  /** Tahap 1 — satu-satunya nominal yang diminta saat mendaftar. */
   biayaPendaftaran: number
-  biayaUangGedung: number
-  biayaSarpras: number
+  /** Tahap 2 (informasi saja, dibayar setelah LULUS). */
+  biayaDaftarUlang?: number
+  biayaUangGedung?: number
+  biayaSarpras?: number
   bankNama: string
   bankNoRekening: string
   bankAtasNama: string
@@ -114,8 +122,14 @@ export function buildPendaftaranBerhasilWhatsapp(params: {
   sudahUploadAkteLahir: boolean
   sudahUploadPasFoto: boolean
 }): string {
-  const total =
-    params.biayaPendaftaran + params.biayaUangGedung + params.biayaSarpras
+  // Aturan bisnis: pesan "pendaftaran dibuat" HANYA menagih biaya pendaftaran.
+  // Uang gedung, sarpras, dan daftar ulang adalah tahap 2 dan baru ditagih
+  // setelah calon santri dinyatakan LULUS.
+  const total = params.biayaPendaftaran
+  const totalTahap2 =
+    (params.biayaDaftarUlang ?? 0) +
+    (params.biayaUangGedung ?? 0) +
+    (params.biayaSarpras ?? 0)
   const url = `${getBaseUrl()}/pendaftaran/sukses?nomor=${encodeURIComponent(
     params.nomorPendaftaran
   )}`
@@ -131,13 +145,17 @@ export function buildPendaftaranBerhasilWhatsapp(params: {
     "Simpan nomor ini — dipakai sebagai keterangan transfer dan untuk cek status.",
 
     "━━━━━━━━━━━━━━",
-    "*YANG WAJIB DILENGKAPI*",
-    `1) Transfer biaya pendaftaran total *${rupiah(total)}*`,
+    "*YANG WAJIB DILENGKAPI SEKARANG*",
+    `1) Transfer *PEMBAYARAN TAHAP 1 — Biaya Pendaftaran*: *${rupiah(total)}*`,
     `   ${params.bankNama} ${params.bankNoRekening}`,
     `   a.n. ${params.bankAtasNama}`,
     `   Keterangan transfer: ${params.nomorPendaftaran}`,
     "2) Upload bukti transfer + dokumen pendukung",
     `   ${url}`,
+
+    "Catatan: biaya daftar ulang, uang gedung, dan sarana prasarana (tahap 2)" +
+      (totalTahap2 > 0 ? ` sekitar *${rupiah(totalTahap2)}*` : "") +
+      " TIDAK dibayar sekarang. Biaya itu baru dibayar SETELAH calon santri dinyatakan LULUS seleksi.",
 
     "Status berkas:",
     ceklis("Kartu Keluarga (KK)", params.sudahUploadKartuKeluarga),
@@ -163,12 +181,22 @@ export function buildPendaftaranDitolakWhatsapp(params: {
   alasanPenolakan: string
   catatanAdmin: string | null
   kontakWa: string
+  /** Bila diisi, pesan menyebut tahap pembayaran yang ditolak. */
+  tahapPembayaran?: "TAHAP_1" | "TAHAP_2"
 }): string {
   const waAdmin = params.kontakWa.replace(/\D/g, "")
+  const labelTahap =
+    params.tahapPembayaran === "TAHAP_2"
+      ? "pembayaran *tahap 2* (daftar ulang, uang gedung, sarpras)"
+      : params.tahapPembayaran === "TAHAP_1"
+        ? "pembayaran *tahap 1* (biaya pendaftaran)"
+        : null
   return [
     "Assalamu'alaikum, Bapak/Ibu *" + params.namaOrangTua + "*.",
 
-    `Pendaftaran *${params.namaSiswa}* (${params.nomorPendaftaran}) *belum dapat diterima* pada gelombang ini.`,
+    labelTahap
+      ? `Bukti ${labelTahap} untuk *${params.namaSiswa}* (${params.nomorPendaftaran}) *belum dapat kami terima*.`
+      : `Pendaftaran *${params.namaSiswa}* (${params.nomorPendaftaran}) *belum dapat diterima* pada gelombang ini.`,
 
     "Alasan penolakan:",
     `"${params.alasanPenolakan}"`,
@@ -525,11 +553,16 @@ export async function sendPendaftaranDitolakWhatsapp(params: {
   alasanPenolakan: string
   catatanAdmin: string | null
   kontakWa: string
+  tahapPembayaran?: "TAHAP_1" | "TAHAP_2"
+  /** Diisi untuk penolakan per bukti; memisahkan kunci idempotency per tahap. */
+  buktiId?: string
 }) {
-  const { noHpOrangTua, ...rest } = params
+  const { noHpOrangTua, buktiId, ...rest } = params
   return sendWhatsapp({
     target: noHpOrangTua,
-    idempotencyKey: `wa-pendaftaran-ditolak:${params.nomorPendaftaran}`,
+    idempotencyKey: buktiId
+      ? `wa-pembayaran-ditolak:${params.nomorPendaftaran}:${buktiId}`
+      : `wa-pendaftaran-ditolak:${params.nomorPendaftaran}`,
     message: buildPendaftaranDitolakWhatsapp(rest),
   })
 }
@@ -664,5 +697,171 @@ export async function sendKredensialWhatsapp(params: {
     target: noHpOrangTua,
     idempotencyKey: `wa-kredensial:${params.nomorPendaftaran}`,
     message: buildKredensialWhatsapp(rest),
+  })
+}
+
+// ============================================================
+// Template: pembayaran PPDB dua tahap
+// ============================================================
+//
+// Aturan isi pesan (jangan dilanggar tanpa mengubah alur):
+//   - pesan pembayaran tahap 1 HANYA menyebut biaya pendaftaran;
+//   - pesan kelulusan menyebut daftar ulang + uang gedung + sarpras;
+//   - pesan penolakan menyebut tahap mana yang ditolak.
+
+/** Pembayaran tahap 1 (biaya pendaftaran) diterima — pendaftar masuk antrean seleksi. */
+export function buildPembayaranTahap1DiterimaWhatsapp(params: {
+  namaOrangTua: string
+  namaSiswa: string
+  nomorPendaftaran: string
+  kontakWa: string
+}): string {
+  const waAdmin = params.kontakWa.replace(/\D/g, "")
+  return [
+    "Assalamu'alaikum, Bapak/Ibu *" + params.namaOrangTua + "*.",
+    "",
+    `Pembayaran *tahap 1 (biaya pendaftaran)* untuk *${params.namaSiswa}* sudah kami terima dan verifikasi.`,
+    `Nomor pendaftaran: *${params.nomorPendaftaran}*`,
+    "",
+    "Pendaftaran sekarang masuk *antrean seleksi panitia*.",
+    "Belum ada pembayaran lain yang perlu dilakukan. Bila calon santri dinyatakan LULUS, kami akan mengirim rincian biaya daftar ulang, uang gedung, dan sarana prasarana.",
+    "",
+    `Tanya status? Chat admin: https://wa.me/${waAdmin}`,
+    "",
+    "Wassalamu'alaikum.",
+    "— Panitia PPDB Anshorussunnah",
+  ].join("\n")
+}
+
+/** Pengumuman LULUS seleksi: membuka tahap 2. */
+export function buildKelulusanWhatsapp(params: {
+  namaOrangTua: string
+  namaSiswa: string
+  nomorPendaftaran: string
+  jenjangNama: string
+  biayaDaftarUlang: number
+  biayaUangGedung: number
+  biayaSarpras: number
+  bankNama: string
+  bankNoRekening: string
+  bankAtasNama: string
+  kontakWa: string
+}): string {
+  const waAdmin = params.kontakWa.replace(/\D/g, "")
+  const total =
+    params.biayaDaftarUlang + params.biayaUangGedung + params.biayaSarpras
+  const url = `${getBaseUrl()}/pendaftaran/sukses?nomor=${encodeURIComponent(
+    params.nomorPendaftaran
+  )}`
+  return [
+    "Assalamu'alaikum, Bapak/Ibu *" + params.namaOrangTua + "*.",
+    "",
+    `Alhamdulillah. *${params.namaSiswa}* (${params.jenjangNama}) dinyatakan *LULUS* seleksi penerimaan santri baru.`,
+    `Nomor pendaftaran: *${params.nomorPendaftaran}*`,
+    "",
+    "━━━━━━━━━━━━━━",
+    "*PEMBAYARAN TAHAP 2 — DAFTAR ULANG*",
+    `Daftar ulang: *${rupiahAtauGratis(params.biayaDaftarUlang)}*`,
+    `Uang gedung: *${rupiah(params.biayaUangGedung)}*`,
+    `Sarana prasarana: *${rupiah(params.biayaSarpras)}*`,
+    `*Total tahap 2: ${rupiah(total)}*`,
+    "",
+    "Transfer ke:",
+    `${params.bankNama} ${params.bankNoRekening}`,
+    `a.n. ${params.bankAtasNama}`,
+    `Keterangan: ${params.nomorPendaftaran}-TAHAP2`,
+    "",
+    "Setelah transfer, unggah SATU bukti pembayaran tahap 2 di:",
+    url,
+    "",
+    "Akun wali dan santri baru kami kirim SETELAH pembayaran tahap 2 diverifikasi panitia.",
+    `Butuh bantuan? Chat admin: https://wa.me/${waAdmin}`,
+    "",
+    "Wassalamu'alaikum.",
+    "— Panitia PPDB Anshorussunnah",
+  ].join("\n")
+}
+
+/** Pembayaran tahap 2 diterima — penerimaan final. */
+export function buildPembayaranTahap2DiterimaWhatsapp(params: {
+  namaOrangTua: string
+  namaSiswa: string
+  nomorPendaftaran: string
+  kontakWa: string
+  /** true = akun & kredensial sudah dibuat pada proses yang sama. */
+  akunSudahDibuat: boolean
+}): string {
+  const waAdmin = params.kontakWa.replace(/\D/g, "")
+  return [
+    "Assalamu'alaikum, Bapak/Ibu *" + params.namaOrangTua + "*.",
+    "",
+    `Pembayaran *tahap 2* (daftar ulang, uang gedung, dan sarana prasarana) untuk *${params.namaSiswa}* sudah kami terima dan verifikasi.`,
+    `Nomor pendaftaran: *${params.nomorPendaftaran}*`,
+    "",
+    "Pendaftaran dinyatakan *DITERIMA*.",
+    params.akunSudahDibuat
+      ? "Kredensial akun wali dan santri dikirim terpisah di pesan berikutnya."
+      : "Kredensial akun akan dikirim setelah panitia menyelesaikan penerimaan final.",
+    "",
+    `Butuh bantuan? Chat admin: https://wa.me/${waAdmin}`,
+    "",
+    "Wassalamu'alaikum.",
+    "— Panitia PPDB Anshorussunnah",
+  ].join("\n")
+}
+
+export async function sendPembayaranTahap1DiterimaWhatsapp(params: {
+  noHpOrangTua: string
+  namaOrangTua: string
+  namaSiswa: string
+  nomorPendaftaran: string
+  kontakWa: string
+  buktiId: string
+}) {
+  const { noHpOrangTua, buktiId, ...rest } = params
+  return sendWhatsapp({
+    target: noHpOrangTua,
+    // Satu event per bukti: verifikasi ulang bukti lain tidak ter-dedupe.
+    idempotencyKey: `wa-pembayaran-tahap-1-diterima:${params.nomorPendaftaran}:${buktiId}`,
+    message: buildPembayaranTahap1DiterimaWhatsapp(rest),
+  })
+}
+
+export async function sendKelulusanWhatsapp(params: {
+  noHpOrangTua: string
+  namaOrangTua: string
+  namaSiswa: string
+  nomorPendaftaran: string
+  jenjangNama: string
+  biayaDaftarUlang: number
+  biayaUangGedung: number
+  biayaSarpras: number
+  bankNama: string
+  bankNoRekening: string
+  bankAtasNama: string
+  kontakWa: string
+}) {
+  const { noHpOrangTua, ...rest } = params
+  return sendWhatsapp({
+    target: noHpOrangTua,
+    idempotencyKey: `wa-lulus:${params.nomorPendaftaran}`,
+    message: buildKelulusanWhatsapp(rest),
+  })
+}
+
+export async function sendPembayaranTahap2DiterimaWhatsapp(params: {
+  noHpOrangTua: string
+  namaOrangTua: string
+  namaSiswa: string
+  nomorPendaftaran: string
+  kontakWa: string
+  buktiId: string
+  akunSudahDibuat: boolean
+}) {
+  const { noHpOrangTua, buktiId, ...rest } = params
+  return sendWhatsapp({
+    target: noHpOrangTua,
+    idempotencyKey: `wa-pembayaran-tahap-2-diterima:${params.nomorPendaftaran}:${buktiId}`,
+    message: buildPembayaranTahap2DiterimaWhatsapp(rest),
   })
 }

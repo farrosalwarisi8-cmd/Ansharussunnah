@@ -16,7 +16,7 @@ import {
   CardDescription,
 } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { KEMAMPUAN_BY_STATUS } from "./kemampuan-status";
+import { KEMAMPUAN_BY_STATUS, hitungStatusTampilan } from "./kemampuan-status";
 
 // Baris checklist dokumen di kartu hasil cek status.
 function DokumenStatusItem({
@@ -51,6 +51,9 @@ export default function CekPendaftaranPage() {
       nomorPendaftaran: string;
       namaLengkap: string;
       status: string;
+      statusKelulusan?: string | null;
+      statusPembayaranTahap1?: string | null;
+      statusPembayaranTahap2?: string | null;
       jenjangTujuan: string;
       alasanPenolakan?: string | null;
       // Status kelengkapan dokumen dari API (boolean, tanpa path file), dihitung
@@ -270,20 +273,28 @@ export default function CekPendaftaranPage() {
 
                 {(() => {
                   const k = KEMAMPUAN_BY_STATUS[result.data.status];
-                  // Status di luar peta berarti enum berubah tanpa halaman ini
-                  // diperbarui. Sembunyikan aksinya daripada menampilkan
-                  // tombol yang pasti ditolak server.
-                  if (!k) return null;
+                  // Status tampilan diturunkan dari tiga sumbu (alur, kelulusan,
+                  // pembayaran per tahap) supaya wali melihat tahap yang aktif,
+                  // bukan enum internal.
+                  const tampilan = hitungStatusTampilan({
+                    status: result.data.status,
+                    statusKelulusan: result.data.statusKelulusan,
+                    statusPembayaranTahap1: result.data.statusPembayaranTahap1,
+                    statusPembayaranTahap2: result.data.statusPembayaranTahap2,
+                  });
                   return (
                     <div className="space-y-3">
                       <div
-                        className={`p-3.5 rounded-xl border text-xs ${k.panelClass}`}
+                        className={`p-3.5 rounded-xl border text-xs ${tampilan.panelClass}`}
                       >
-                        <span className="font-bold block mb-1">{k.judul}</span>
-                        <p className="m-0">{k.penjelasan}</p>
+                        <span className="font-bold block mb-1">
+                          {tampilan.judul}
+                        </span>
+                        <p className="m-0">{tampilan.penjelasan}</p>
                       </div>
 
-                      {k.bolehBukti && (
+                      {(tampilan.bolehBuktiTahap1 ||
+                        tampilan.bolehBuktiTahap2) && (
                         // OTP dihapus dari alur: tombol bukti pembayaran tidak
                         // lagi bergantung pada verifikasi email. Halaman upload
                         // + server action tetap memvalidasi status & token.
@@ -295,12 +306,14 @@ export default function CekPendaftaranPage() {
                             href={`/pendaftaran/${result.data.nomorPendaftaran}/upload-bukti`}
                           >
                             <FileText className="h-4 w-4 mr-2" />
-                            Unggah Bukti Pembayaran
+                            {tampilan.bolehBuktiTahap2
+                              ? "Unggah Bukti Pembayaran Tahap 2"
+                              : "Unggah Bukti Pembayaran Tahap 1"}
                           </Link>
                         </Button>
                       )}
 
-                      {k.bolehBerkas && (
+                      {k?.bolehBerkas && (
                         // Sama seperti bukti: tanpa gerbang email. Penjelasan
                         // kebutuhan token akses sudah ada di catatan di bawah.
                         <Button

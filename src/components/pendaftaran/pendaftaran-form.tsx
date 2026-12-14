@@ -42,7 +42,7 @@ import {
 } from "@/components/ui/select"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import type { BiayaPPDB } from "@/lib/biaya-ppdb"
-import { totalBiayaPPDB, formatRupiah } from "@/lib/biaya-ppdb"
+import { formatRupiah } from "@/lib/biaya-ppdb"
 import { formatLabelKelas } from "@/lib/format-kelas"
 import {
   Loader2,
@@ -1784,9 +1784,18 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
                       {formatRupiah(biayaTerpilih.biayaPendaftaran)}
                     </span>
                   </div>
+                  {/* Komponen tahap 2 hanya informasi, tidak ditagih sekarang. */}
+                  {biayaTerpilih.biayaDaftarUlang > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-gray-500">Daftar Ulang (tahap 2)</span>
+                      <span className="font-medium text-gray-700">
+                        {formatRupiah(biayaTerpilih.biayaDaftarUlang)}
+                      </span>
+                    </div>
+                  )}
                   {biayaTerpilih.biayaUangGedung > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-gray-500">Uang Gedung</span>
+                      <span className="text-gray-500">Uang Gedung (tahap 2)</span>
                       <span className="font-medium text-gray-700">
                         {formatRupiah(biayaTerpilih.biayaUangGedung)}
                       </span>
@@ -1794,20 +1803,30 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
                   )}
                   {biayaTerpilih.biayaSarpras > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-gray-500">Sarana Prasarana (Sarpras)</span>
+                      <span className="text-gray-500">
+                        Sarana Prasarana (tahap 2)
+                      </span>
                       <span className="font-medium text-gray-700">
                         {formatRupiah(biayaTerpilih.biayaSarpras)}
                       </span>
                     </div>
                   )}
+                  {/* Yang dibayar SEKARANG hanya tahap 1. Total gabungan tidak
+                      ditampilkan agar wali tidak transfer seluruh komponen. */}
                   <div className="border-t border-primary/20 pt-1.5 mt-1.5 flex justify-between">
-                    <span className="font-semibold text-gray-700">Total</span>
+                    <span className="font-semibold text-gray-700">
+                      Dibayar saat mendaftar (Tahap 1)
+                    </span>
                     <span className="font-bold text-primary">
-                      {formatRupiah(totalBiayaPPDB(biayaTerpilih))}
+                      {formatRupiah(biayaTerpilih.biayaPendaftaran)}
                     </span>
                   </div>
                 </div>
-                <p className="text-[11px] text-gray-400 mt-2">
+                <p className="text-[11px] text-gray-500 mt-2">
+                  Biaya daftar ulang, uang gedung, dan sarana prasarana dibayarkan
+                  setelah calon santri dinyatakan lulus.
+                </p>
+                <p className="text-[11px] text-gray-400 mt-1">
                   Nominal transfer akan dikonfirmasi ulang pada halaman setelah pendaftaran.
                 </p>
               </div>

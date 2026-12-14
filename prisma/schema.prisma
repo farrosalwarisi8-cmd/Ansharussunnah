@@ -37,6 +37,7 @@ model User {
   verifikasiPendaftaran   Pendaftaran[]              @relation("VerifiedBy")
   verifikasiEmailManual   Pendaftaran[]              @relation("EmailVerifiedManuallyBy")
   kontakWaliDikonfirmasi  Pendaftaran[]              @relation("KontakWaliDikonfirmasiBy")
+  kelulusanPendaftaran    Pendaftaran[]              @relation("KelulusanBy")
   diprosesPendaftaran     Pendaftaran[]              @relation("ProcessingBy")
   penilaianTugas          PengumpulanTugas[]         @relation("TugasDinilaiOleh")
   penilaianUjianManual    PengerjaanUjian[]          @relation("PengerjaanDinilaiOleh")
@@ -195,6 +196,9 @@ model Jenjang {
   biayaPendaftaranPPDB Decimal?        @map("biaya_pendaftaran_ppdb") @db.Decimal(12, 2)
   biayaUangGedung      Decimal?        @map("biaya_uang_gedung") @db.Decimal(12, 2)
   biayaSarpras         Decimal?        @map("biaya_sarpras") @db.Decimal(12, 2)
+  // Biaya daftar ulang (komponen tahap 2). null = pakai default (lihat
+  // src/lib/biaya-ppdb.ts; default 0 selama admin belum menetapkan).
+  biayaDaftarUlang     Decimal?        @map("biaya_daftar_ulang") @db.Decimal(12, 2)
   createdAt            DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
   kelas                Kelas[]
@@ -428,6 +432,27 @@ model Pendaftaran {
   biayaPendaftaran                      Decimal                    @map("biaya_pendaftaran") @db.Decimal(12, 2)
   biayaUangGedung                       Decimal                    @default(0) @map("biaya_uang_gedung") @db.Decimal(12, 2)
   biayaSarpras                          Decimal                    @default(0) @map("biaya_sarpras") @db.Decimal(12, 2)
+  // Snapshot daftar ulang (tahap 2), sejajar dengan snapshot komponen lain.
+  biayaDaftarUlang                      Decimal                    @default(0) @map("biaya_daftar_ulang") @db.Decimal(12, 2)
+  // Penanda bahwa snapshot tahap 2 sudah dibuat dari konfigurasi admin yang
+  // DISIMPAN. false = tagihan tahap 2 belum boleh dikirim (walau nominalnya 0).
+  // true + biayaDaftarUlang 0 = daftar ulang gratis.
+  biayaTahap2Siap                       Boolean                    @default(false) @map("biaya_tahap_2_siap")
+  // ============ PEMBAYARAN DUA TAHAP ============
+  // Tiga sumbu status yang SENGAJA terpisah agar tidak ada satu enum yang
+  // mencampur makna:
+  //   - `status`            : posisi record di alur panitia (lama, dipertahankan)
+  //   - `statusKelulusan`   : hasil seleksi
+  //   - `statusPembayaran*` : keadaan pembayaran per tahap
+  // Tahap 1 = biaya pendaftaran. Tahap 2 = daftar ulang + uang gedung + sarpras.
+  statusKelulusan                       StatusKelulusan            @default(MENUNGGU_SELEKSI) @map("status_kelulusan")
+  statusPembayaranTahap1                StatusPembayaranPPDB       @default(BELUM_BAYAR) @map("status_pembayaran_tahap_1")
+  statusPembayaranTahap2                StatusPembayaranPPDB       @default(BELUM_BAYAR) @map("status_pembayaran_tahap_2")
+  waktuKelulusan                        DateTime?                  @map("waktu_kelulusan") @db.Timestamptz(3)
+  lulusOlehId                           String?                    @map("lulus_oleh_id")
+  lulusOleh                             User?                      @relation("KelulusanBy", fields: [lulusOlehId], references: [id], onDelete: Restrict)
+  catatanKelulusan                      String?                    @map("catatan_kelulusan")
+  waktuDaftarUlang                      DateTime?                  @map("waktu_daftar_ulang") @db.Timestamptz(3)
   // Rekening & kontak WA efektif saat pendaftaran dibuat (bila null, tampilkan nilai berlaku saat itu).
   bankNama                              String?                    @map("bank_nama")
   bankNoRekening                        String?                    @map("bank_no_rekening")
@@ -568,6 +593,16 @@ model BuktiTransferPendaftaran {
   urlFile            String                @map("url_file")
   namaFile           String                @map("nama_file")
   ukuranFile         Int?                  @map("ukuran_file")
+  // Tahap pembayaran bukti ini. default TAHAP_1 agar baris lama (pra-migration)
+  // tetap berarti "bukti pembayaran pertama", bukan data hilang.
+  tahapPembayaran    TahapPembayaranPPDB   @default(TAHAP_1) @map("tahap_pembayaran")
+  // Nominal target tahap ini saat bukti diunggah (snapshot, bukan input klien).
+  nominalDiharapkan  Decimal               @default(0) @map("nominal_diharapkan") @db.Decimal(12, 2)
+  // Nominal yang DIKLAIM pendaftar. Ini klaim, bukan bukti: keputusan tetap
+  // dari pemeriksaan admin atas gambar/PDF. Tidak pernah dipakai menghitung
+  // status lunas.
+  nominalDibayar     Decimal?              @map("nominal_dibayar") @db.Decimal(12, 2)
+  catatanPendaftar   String?               @map("catatan_pendaftar")
   status             StatusVerifikasiBukti @default(PENDING)
   catatanVerifikasi  String?               @map("catatan_verifikasi")
   diverifikasiOlehId String?               @map("diverifikasi_oleh_id")
@@ -577,6 +612,7 @@ model BuktiTransferPendaftaran {
   pendaftaran        Pendaftaran           @relation(fields: [pendaftaranId], references: [id], onDelete: Cascade)
 
   @@index([pendaftaranId], map: "idx_bukti_transfer_pendaftaran")
+  @@index([pendaftaranId, tahapPembayaran], map: "idx_bukti_transfer_tahap")
   @@index([status], map: "idx_bukti_transfer_status")
   @@map("bukti_transfer_pendaftarans")
 }
@@ -1196,6 +1232,28 @@ enum StatusPendaftaran {
 
 enum StatusVerifikasiBukti {
   PENDING
+  DITERIMA
+  DITOLAK
+}
+
+/// Hasil seleksi. Dipisah dari StatusPendaftaran supaya "lolos seleksi" dan
+/// "penerimaan final" bukan satu nilai yang sama.
+enum StatusKelulusan {
+  MENUNGGU_SELEKSI
+  LULUS
+  TIDAK_LULUS
+}
+
+enum TahapPembayaranPPDB {
+  TAHAP_1
+  TAHAP_2
+}
+
+/// Status pembayaran SATU TAHAP pada level pendaftaran (bukan per file).
+/// Status per file tetap StatusVerifikasiBukti di BuktiTransferPendaftaran.
+enum StatusPembayaranPPDB {
+  BELUM_BAYAR
+  MENUNGGU_VERIFIKASI
   DITERIMA
   DITOLAK
 }

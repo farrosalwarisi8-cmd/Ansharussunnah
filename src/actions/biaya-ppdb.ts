@@ -31,7 +31,13 @@ import {
   getPengaturanPPDB,
   invalidateBiayaPPDBCache,
 } from "@/lib/biaya-ppdb-server"
-import { resolveBiayaJenjang } from "@/lib/biaya-ppdb"
+import {
+  resolveBiayaJenjang,
+  hitungBiayaTahap1,
+  hitungBiayaTahap2,
+  hitungTotalBiayaPPDB,
+  type BiayaPPDBResolved,
+} from "@/lib/biaya-ppdb"
 
 async function requireAdminPPDB() {
   // SUPER_ADMIN/ADMIN_AKADEMIK selalu boleh; GURU hanya bila isAdmin;
@@ -60,8 +66,20 @@ export async function getBiayaPPDBAdmin(): Promise<
       aktif: boolean
       urutan: number
       biayaPendaftaran: number
+      biayaDaftarUlang: number
       biayaUangGedung: number
       biayaSarpras: number
+      /** Total yang dibayar saat daftar (tahap 1). */
+      biayaTahap1: number
+      /** Total setelah LULUS (tahap 2). */
+      biayaTahap2: number
+      /** Total keseluruhan — informasi saja. */
+      totalBiaya: number
+      /**
+       * true = admin sudah menyimpan biaya daftar ulang (0 berarti GRATIS).
+       * false = belum pernah disimpan, jadi tagihan tahap 2 belum boleh dikirim.
+       */
+      daftarUlangDiatur: boolean
     }>
     pengaturan: {
       bankNama: string
@@ -84,6 +102,7 @@ export async function getBiayaPPDBAdmin(): Promise<
           aktif: true,
           urutan: true,
           biayaPendaftaranPPDB: true,
+          biayaDaftarUlang: true,
           biayaUangGedung: true,
           biayaSarpras: true,
         },
@@ -103,8 +122,13 @@ export async function getBiayaPPDBAdmin(): Promise<
             aktif: j.aktif,
             urutan: j.urutan,
             biayaPendaftaran: biaya.biayaPendaftaran,
+            biayaDaftarUlang: biaya.biayaDaftarUlang,
             biayaUangGedung: biaya.biayaUangGedung,
             biayaSarpras: biaya.biayaSarpras,
+            biayaTahap1: hitungBiayaTahap1(biaya),
+            biayaTahap2: hitungBiayaTahap2(biaya),
+            totalBiaya: hitungTotalBiayaPPDB(biaya),
+            daftarUlangDiatur: biaya.daftarUlangDiatur,
           }
         }),
         pengaturan,
@@ -121,15 +145,16 @@ export async function getBiayaPPDBAdmin(): Promise<
 function resolveAdminBiaya(j: {
   nama: string
   biayaPendaftaranPPDB: Prisma.Decimal | null
+  biayaDaftarUlang: Prisma.Decimal | null
   biayaUangGedung: Prisma.Decimal | null
   biayaSarpras: Prisma.Decimal | null
-}): { biayaPendaftaran: number; biayaUangGedung: number; biayaSarpras: number } {
-  const b = resolveBiayaJenjang(j.nama, {
+}): BiayaPPDBResolved {
+  return resolveBiayaJenjang(j.nama, {
     biayaPendaftaranPPDB: j.biayaPendaftaranPPDB ? j.biayaPendaftaranPPDB.toString() : null,
+    biayaDaftarUlang: j.biayaDaftarUlang ? j.biayaDaftarUlang.toString() : null,
     biayaUangGedung: j.biayaUangGedung ? j.biayaUangGedung.toString() : null,
     biayaSarpras: j.biayaSarpras ? j.biayaSarpras.toString() : null,
   })
-  return b
 }
 
 /**
@@ -166,6 +191,7 @@ export async function updateBiayaJenjang(
       where: { id: jenjangId },
       data: {
         biayaPendaftaranPPDB: new Prisma.Decimal(biaya.biayaPendaftaran),
+        biayaDaftarUlang: new Prisma.Decimal(biaya.biayaDaftarUlang),
         biayaUangGedung: new Prisma.Decimal(biaya.biayaUangGedung),
         biayaSarpras: new Prisma.Decimal(biaya.biayaSarpras),
       },

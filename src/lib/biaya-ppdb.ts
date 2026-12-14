@@ -17,6 +17,10 @@ export const BIAYA_PPDB_DEFAULT = {
   uangGedung: 600_000,
   // Sarana prasarana: 250rb (Mahad Aly tidak ada → 0).
   sarpras: 250_000,
+  // Daftar ulang: sengaja 0 (bukan angka karangan). Admin menetapkannya di
+  // /dashboard/biaya-ppdb; 0 berarti komponen ini belum ditetapkan dan tidak
+  // ditampilkan sebagai kewajiban pada tahap 2.
+  daftarUlang: 0,
 } as const
 
 export const REKENING_PPDB_DEFAULT = {
@@ -29,13 +33,51 @@ export const REKENING_PPDB_DEFAULT = {
 
 export type BiayaPPDB = {
   biayaPendaftaran: number
+  biayaDaftarUlang: number
   biayaUangGedung: number
   biayaSarpras: number
 }
 
-/** Total yang HARUS ditransfer calon santri (kebalikan manipulasi sisi klien). */
+/**
+ * Biaya hasil resolve dari database + penanda konfigurasi.
+ *
+ * `daftarUlangDiatur` membedakan dua keadaan yang sama-sama bernilai 0:
+ *   - `false` → admin BELUM menyimpan biaya daftar ulang (konfigurasi belum siap)
+ *   - `true`  → admin sudah menyimpan, dan 0 berarti daftar ulang GRATIS
+ * Tanpa penanda ini, angka 0 tidak bisa dibedakan antara gratis dan belum diatur.
+ */
+export type BiayaPPDBResolved = BiayaPPDB & {
+  daftarUlangDiatur: boolean
+}
+
+/**
+ * Nominal yang harus ditransfer pada TAHAP 1 (biaya pendaftaran saja).
+ * Tahap 1 adalah gerbang masuk: tanpa ini pendaftaran tidak masuk antrean
+ * seleksi.
+ */
+export function hitungBiayaTahap1(biaya: BiayaPPDB): number {
+  return biaya.biayaPendaftaran
+}
+
+/**
+ * Nominal TAHAP 2: daftar ulang + uang gedung + sarpras. Dibayar HANYA setelah
+ * calon santri dinyatakan LULUS seleksi.
+ */
+export function hitungBiayaTahap2(biaya: BiayaPPDB): number {
+  return biaya.biayaDaftarUlang + biaya.biayaUangGedung + biaya.biayaSarpras
+}
+
+/** Total keseluruhan — informasi saja, bukan kewajiban saat mendaftar. */
+export function hitungTotalBiayaPPDB(biaya: BiayaPPDB): number {
+  return hitungBiayaTahap1(biaya) + hitungBiayaTahap2(biaya)
+}
+
+/**
+ * @deprecated Gunakan `hitungBiayaTahap1`/`hitungBiayaTahap2`. Total gabungan
+ * tidak boleh lagi dipakai sebagai nominal yang harus ditransfer saat daftar.
+ */
 export function totalBiayaPPDB(biaya: BiayaPPDB): number {
-  return biaya.biayaPendaftaran + biaya.biayaUangGedung + biaya.biayaSarpras
+  return hitungTotalBiayaPPDB(biaya)
 }
 
 /**
@@ -46,19 +88,34 @@ export function resolveBiayaJenjang(
   namaJenjang: string,
   kolom: {
     biayaPendaftaranPPDB: number | string | null | undefined
+    biayaDaftarUlang?: number | string | null
     biayaUangGedung: number | string | null | undefined
     biayaSarpras: number | string | null | undefined
   }
-): BiayaPPDB {
+): BiayaPPDBResolved {
+  const daftarUlang = parseDecimal(kolom.biayaDaftarUlang)
   return {
     biayaPendaftaran:
       parseDecimal(kolom.biayaPendaftaranPPDB) ??
       defaultPendaftaranByNama(namaJenjang),
+    biayaDaftarUlang: daftarUlang ?? BIAYA_PPDB_DEFAULT.daftarUlang,
     biayaUangGedung:
       parseDecimal(kolom.biayaUangGedung) ?? defaultGedungSarprasByNama(namaJenjang).uangGedung,
     biayaSarpras:
       parseDecimal(kolom.biayaSarpras) ?? defaultGedungSarprasByNama(namaJenjang).sarpras,
+    // null di database = admin belum menyimpan; 0 yang tersimpan = gratis.
+    daftarUlangDiatur: daftarUlang !== null,
   }
+}
+
+/**
+ * Apakah konfigurasi tahap 2 sudah disimpan admin?
+ * Dipakai sebagai gerbang sebelum menagih/membuka pembayaran tahap 2.
+ */
+export function biayaTahap2Siap(
+  kolom: { biayaDaftarUlang?: number | string | null }
+): boolean {
+  return parseDecimal(kolom.biayaDaftarUlang) !== null
 }
 
 /** Nilai default komponen pendaftaran untuk jenjang tertentu. */

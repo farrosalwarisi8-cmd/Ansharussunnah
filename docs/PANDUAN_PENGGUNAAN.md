@@ -123,12 +123,51 @@ Yang dibuat saat mendaftar adalah **data pendaftaran**, bukan akun login.
 
 ### 2.2 Calon Santri Baru — dari nol sampai punya akun
 
-Alur lengkapnya:
+Alur lengkapnya (pembayaran **dua tahap**):
 
 ```
-Isi formulir  →  Dapat nomor + token  →  Transfer  →  Unggah bukti
-      →  Panitia memeriksa  →  DITERIMA  →  Akun dikirim via WhatsApp/email
+Isi formulir  →  Dapat nomor + token
+      →  Bayar TAHAP 1 (biaya pendaftaran)  →  Unggah bukti tahap 1
+      →  Panitia verifikasi tahap 1  →  Menunggu seleksi
+      →  LULUS?  →  Bayar TAHAP 2 (daftar ulang + uang gedung + sarpras)
+      →  Unggah bukti tahap 2  →  Panitia verifikasi
+      →  DITERIMA  →  Akun dikirim via WhatsApp/email
 ```
+
+**Yang dibayar saat mendaftar hanya biaya pendaftaran (tahap 1).**
+Biaya daftar ulang, uang gedung, dan sarana prasarana adalah tahap 2 dan baru
+ditagih setelah calon santri dinyatakan **LULUS**. Jadi jangan transfer total
+semua komponen di awal.
+
+**Bila tidak lulus:**
+panitia mengirim alasan, dan pembayaran tahap 2 tidak dibuka. Tidak ada akun
+yang dibuat.
+
+**Bila bukti ditolak:**
+status LULUS tetap berlaku (untuk tahap 2), dan bukti baru boleh diunggah ulang.
+Alasan penolakan selalu disebutkan pada pesan WhatsApp/email.
+
+**Bila daftar ulang gratis:**
+nilai 0 ditampilkan sebagai **Gratis** pada halaman sukses dan pesan. Nominal
+uang gedung dan sarpras tetap ditagihkan pada tahap 2.
+
+#### Siapa mengerjakan apa
+
+| Tugas | Admin Keuangan | Guru / Admin Akademik |
+| --- | --- | --- |
+| Membuka menu **Verifikasi Pendaftar** | Ya | Ya (guru harus admin) |
+| Verifikasi / tolak bukti tahap 1 | Ya | Ya |
+| Verifikasi / tolak bukti tahap 2 | Ya | Ya |
+| Menetapkan LULUS / TIDAK_LULUS | Tidak | Ya |
+| Mengirim ulang notifikasi tagihan | Ya | Ya |
+
+Admin Keuangan **tidak melihat** tombol LULUS, TIDAK_LULUS, atau Tolak
+Pendaftaran. Tombol itu hanya untuk akademik.
+
+**Sebelum menetapkan LULUS**, buka menu **Biaya PPDB** dan simpan biaya daftar
+ulang tiap jenjang. Panel menampilkan **Tersimpan** atau **Belum disimpan —
+tahap 2 belum bisa ditagihkan**. Isi `0` bila daftar ulang gratis. Tanpa
+konfigurasi tersimpan, sistem menolak LULUS dan tidak mengirim tagihan tahap 2.
 
 #### Langkah 1 — Siapkan data dan berkas
 

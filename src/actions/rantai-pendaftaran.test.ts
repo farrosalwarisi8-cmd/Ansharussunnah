@@ -46,6 +46,10 @@ const { db, mocks } = vi.hoisted(() => {
       emailOrangTua: "ortu@example.com",
       noHpOrangTua: "081234567890",
       buktiTransfer: [] as Bukti[],
+      // Pembayaran dua tahap (lihat prasyaratDuaTahapLunas di bawah).
+      statusKelulusan: "MENUNGGU_SELEKSI",
+      statusPembayaranTahap1: "BELUM_BAYAR",
+      statusPembayaranTahap2: "BELUM_BAYAR",
     },
   };
 
@@ -76,6 +80,15 @@ vi.mock("@/lib/auth", () => ({
     id: "guru-1",
     nama: "Pak Guru",
     email: "guru@sch.id",
+    role: "GURU",
+    isAdmin: true,
+  })),
+  requireRole: vi.fn(async () => ({
+    id: "guru-1",
+    nama: "Pak Guru",
+    email: "guru@sch.id",
+    role: "GURU",
+    isAdmin: true,
   })),
 }));
 
@@ -258,6 +271,11 @@ function resetDb() {
     metodeKonfirmasiKontak: null,
     catatanAdmin: null,
     buktiTransfer: [],
+    // Status pembayaran dua tahap ikut di-reset: tanpa ini nilai dari test
+    // sebelumnya bocor dan upload tahap 1 ditolak sebagai "menunggu verifikasi".
+    statusKelulusan: "MENUNGGU_SELEKSI",
+    statusPembayaranTahap1: "BELUM_BAYAR",
+    statusPembayaranTahap2: "BELUM_BAYAR",
   });
 }
 
@@ -270,6 +288,17 @@ function formData(nama: string, tipe: string) {
 }
 
 const formBukti = () => formData("bukti.jpg", "image/jpeg");
+
+/**
+ * Simulasi "tahap 2 sudah lunas" untuk test yang fokus pada penerimaan final.
+ * Alur tahap 1 → kelulusan → tahap 2 diuji tersendiri di
+ * src/actions/verifikasi-tahap.test.ts; di sini yang dijaga adalah gerbang
+ * penerimaan final (akun tidak dibuat sebelum tahap 2 diverifikasi).
+ */
+function prasyaratDuaTahapLunas() {
+  db.pendaftaran.statusKelulusan = "LULUS";
+  db.pendaftaran.statusPembayaranTahap2 = "DITERIMA";
+}
 
 /**
  * uploadDokumenPendaftaran memakai nama field BERKAS-SPESIFIK, bukan
@@ -317,7 +346,9 @@ describe("RANTAI 1 — alur lengkap sampai DITERIMA", () => {
 
     // Langkah 3 — approve TANPA konfirmasi kontak wali: kini TETAP lolos.
     // Kontrak baru: kontak wali hanya jejak audit, bukan blokade approval.
-    // Syarat approval = bukti pembayaran + status MENUNGGU_VERIFIKASI + kelas valid.
+    // Syarat approval = bukti pembayaran + status MENUNGGU_VERIFIKASI + kelas valid
+    // + (sejak pembayaran dua tahap) LULUS dan tahap 2 sudah diverifikasi.
+    prasyaratDuaTahapLunas();
     const terima = await verifikasiPendaftaran({
       pendaftaranId: "pend-1",
       status: "DITERIMA",
@@ -364,6 +395,7 @@ describe("RANTAI 3 — ditolak lalu banding", () => {
     expect(db.pendaftaran.status).toBe("MENUNGGU_VERIFIKASI");
 
     db.pendaftaran.kontakWaliDikonfirmasiAt = new Date();
+    prasyaratDuaTahapLunas();
     const terima = await verifikasiPendaftaran({
       pendaftaranId: "pend-1",
       status: "DITERIMA",
@@ -392,6 +424,7 @@ describe("RANTAI 3 — ditolak lalu banding", () => {
   it("DITERIMA menutup semua pintu upload", async () => {
     await uploadBuktiTransferPendaftaran(formBukti());
     db.pendaftaran.kontakWaliDikonfirmasiAt = new Date();
+    prasyaratDuaTahapLunas();
     await verifikasiPendaftaran({
       pendaftaranId: "pend-1",
       status: "DITERIMA",

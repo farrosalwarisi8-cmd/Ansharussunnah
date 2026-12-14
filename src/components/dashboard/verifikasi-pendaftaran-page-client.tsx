@@ -15,11 +15,19 @@ import {
   batalkanKonfirmasiKontakWali,
 } from "@/actions/konfirmasi-kontak-wali";
 import {
+  verifikasiPembayaranTahap1,
+  verifikasiPembayaranTahap2,
+  tetapkanKelulusan,
+  kirimUlangTagihanPembayaran,
+} from "@/actions/verifikasi-tahap";
+import {
   METODE_KONFIRMASI,
   type MetodeKonfirmasi,
 } from "@/lib/konfirmasi-kontak-wali";
 import { hitungStatusBerkas, LABEL_BERKAS_UTAMA } from "@/lib/status-berkas";
 import { useToast } from "@/hooks/use-toast";
+import { useDashboard } from "@/components/dashboard/dashboard-context";
+import { bolehMenetapkanKelulusan } from "@/lib/akses-ppdb";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -75,7 +83,7 @@ import {
   UserCheck,
   Send,
 } from "lucide-react";
-import type { PendaftaranWithRelations } from "@/types";
+import type { PendaftaranClient } from "@/lib/serialize-pendaftaran";
 
 /**
  * Badge status konfirmasi kontak wali — SATU-SATUNYA gerbang sebelum
@@ -161,10 +169,10 @@ function formatDate(date: Date | string): string {
   });
 }
 
-type PendaftaranDetail = PendaftaranWithRelations;
+type PendaftaranDetail = PendaftaranClient;
 
 type DetailData = {
-  pendaftaran: PendaftaranWithRelations;
+  pendaftaran: PendaftaranClient;
   signedUrls: {
     kartuKeluarga?: string | null;
     akteLahir?: string | null;
@@ -178,6 +186,18 @@ const STATUS_FILTERS = [
   { value: "MENUNGGU_VERIFIKASI", label: "Menunggu Verifikasi" },
   { value: "DITERIMA", label: "Diterima" },
   { value: "DITOLAK", label: "Ditolak" },
+] as const;
+
+// Filter berdasarkan TAHAP pembayaran/seleksi (sumbu baru), bukan hanya
+// `status` lama. Dipakai untuk menyaring daftar yang sudah dimuat halaman ini.
+const TAHAP_FILTERS = [
+  { value: "ALL", label: "Semua Tahap" },
+  { value: "TAHAP_1", label: "Pembayaran Tahap 1" },
+  { value: "MENUNGGU_SELEKSI", label: "Menunggu Seleksi" },
+  { value: "LULUS_MENUNGGU_DAFTAR_ULANG", label: "Lulus — Menunggu Daftar Ulang" },
+  { value: "TAHAP_2", label: "Pembayaran Tahap 2" },
+  { value: "DITERIMA", label: "Diterima" },
+  { value: "TIDAK_LULUS", label: "Tidak Lulus" },
 ] as const;
 
 function statusText(status?: string | null): string {
@@ -392,6 +412,13 @@ function PrintHeader({
 
 export default function VerifikasiPendaftaranPage() {
   const { toast } = useToast();
+  const { user } = useDashboard();
+  // ADMIN_KEUANGAN hanya memproses pembayaran; keputusan seleksi milik
+  // akademik. Tombolnya disembunyikan agar tidak mencoba aksi terlarang.
+  const bolehTetapkanKelulusan = bolehMenetapkanKelulusan(
+    user.role,
+    user.isAdmin,
+  );
 
   // List state
   const [pendaftaranList, setPendaftaranList] = React.useState<
@@ -406,6 +433,7 @@ export default function VerifikasiPendaftaranPage() {
   const [search, setSearch] = React.useState("");
   const [debouncedSearch, setDebouncedSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<string>("ALL");
+  const [tahapFilter, setTahapFilter] = React.useState<string>("ALL");
   const [sortBy, setSortBy] = React.useState<"newest" | "oldest">("newest");
 
   // Detail modal
@@ -428,6 +456,9 @@ export default function VerifikasiPendaftaranPage() {
     React.useState(false);
   const [isApproveConfirmOpen, setIsApproveConfirmOpen] = React.useState(false);
   const [processing, setProcessing] = React.useState(false);
+  // Catatan bersama untuk panel dua tahap: alasan penolakan bukti, catatan
+  // kelulusan, atau alasan tidak lulus.
+  const [catatanTahap, setCatatanTahap] = React.useState("");
   const [isMengirimPengingat, setIsMengirimPengingat] = React.useState(false);
   const [selectedKelasTujuanId, setSelectedKelasTujuanId] = React.useState("");
 
@@ -456,6 +487,7 @@ export default function VerifikasiPendaftaranPage() {
           : (statusFilter as "MENUNGGU_VERIFIKASI" | "DITERIMA" | "DITOLAK");
       const result = await getPendaftaranList({
         status: statusParam,
+        tahap: tahapFilter === "ALL" ? undefined : tahapFilter,
         search: debouncedSearch || undefined,
         page: currentPage,
         limit: 10,
@@ -482,7 +514,7 @@ export default function VerifikasiPendaftaranPage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, debouncedSearch, currentPage, sortBy, toast]);
+  }, [statusFilter, tahapFilter, debouncedSearch, currentPage, sortBy, toast]);
 
   React.useEffect(() => {
     fetchList();
@@ -554,6 +586,161 @@ export default function VerifikasiPendaftaranPage() {
       toast({
         title: "Error",
         description: "Gagal memproses verifikasi. Silakan coba lagi.",
+        variant: "destructive" as never,
+      });
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  // ============ PEMBAYARAN DUA TAHAP ============
+  //
+  // Tiga keputusan berurutan, dan hanya yang relevan dengan tahap berjalan yang
+  // ditampilkan. Catatan di bawah dipakai bersama: sebagai alasan penolakan
+  // bukti, sebagai catatan kelulusan, atau sebagai alasan tidak lulus.
+  const buktiMenunggu = (tahap: "TAHAP_1" | "TAHAP_2") =>
+    detailData?.pendaftaran.buktiTransfer?.find(
+      (b) => b.tahapPembayaran === tahap && b.status === "PENDING",
+    ) ?? null;
+
+  const handleVerifikasiTahap = async (
+    tahap: "TAHAP_1" | "TAHAP_2",
+    aksi: "TERIMA" | "TOLAK",
+  ) => {
+    if (!detailData) return;
+    const bukti = buktiMenunggu(tahap);
+    if (!bukti) {
+      toast({
+        title: "Bukti tidak ditemukan",
+        description: `Belum ada bukti pembayaran ${
+          tahap === "TAHAP_1" ? "tahap 1" : "tahap 2"
+        } yang menunggu verifikasi.`,
+        variant: "destructive" as never,
+      });
+      return;
+    }
+    if (aksi === "TOLAK" && catatanTahap.trim().length < 5) {
+      toast({
+        title: "Alasan wajib diisi",
+        description:
+          "Tulis alasan penolakan minimal 5 karakter pada kolom catatan.",
+        variant: "destructive" as never,
+      });
+      return;
+    }
+
+    setProcessing(true);
+    try {
+      const catatan = catatanTahap.trim() || undefined;
+      const result =
+        tahap === "TAHAP_1"
+          ? await verifikasiPembayaranTahap1({
+              pendaftaranId: detailData.pendaftaran.id,
+              buktiId: bukti.id,
+              aksi,
+              catatan,
+            })
+          : await verifikasiPembayaranTahap2({
+              pendaftaranId: detailData.pendaftaran.id,
+              buktiId: bukti.id,
+              aksi,
+              catatan,
+              kelasTujuanId: selectedKelasTujuanId || undefined,
+            });
+
+      toast({
+        title: result.success
+          ? aksi === "TERIMA"
+            ? "Pembayaran Diverifikasi"
+            : "Bukti Ditolak"
+          : "Gagal",
+        description: result.message,
+        variant: result.success ? undefined : ("destructive" as never),
+      });
+
+      if (result.success) {
+        setCatatanTahap("");
+        await handleOpenDetail(detailData.pendaftaran.id);
+        fetchList();
+      }
+    } catch (error) {
+      console.error("Error saat verifikasi tahap pembayaran:", error);
+      toast({
+        title: "Error",
+        description: "Gagal memproses verifikasi. Silakan coba lagi.",
+        variant: "destructive" as never,
+      });
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleKirimUlangTagihan = async () => {
+    if (!detailData) return;
+    setProcessing(true);
+    try {
+      const result = await kirimUlangTagihanPembayaran({
+        pendaftaranId: detailData.pendaftaran.id,
+      });
+      toast({
+        title: result.success ? "Tagihan Dikirim Ulang" : "Gagal",
+        description: result.message,
+        variant: result.success ? undefined : ("destructive" as never),
+      });
+    } catch (error) {
+      console.error("Error saat mengirim ulang tagihan:", error);
+      toast({
+        title: "Error",
+        description: "Gagal mengirim ulang tagihan. Silakan coba lagi.",
+        variant: "destructive" as never,
+      });
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleTetapkanKelulusan = async (hasil: "LULUS" | "TIDAK_LULUS") => {
+    if (!detailData) return;
+    if (hasil === "TIDAK_LULUS" && catatanTahap.trim().length < 5) {
+      toast({
+        title: "Alasan wajib diisi",
+        description:
+          "Tulis alasan tidak lulus minimal 5 karakter pada kolom catatan.",
+        variant: "destructive" as never,
+      });
+      return;
+    }
+
+    setProcessing(true);
+    try {
+      const result = await tetapkanKelulusan({
+        pendaftaranId: detailData.pendaftaran.id,
+        hasil,
+        catatan: catatanTahap.trim() || undefined,
+        alasanPenolakan:
+          hasil === "TIDAK_LULUS" ? catatanTahap.trim() : undefined,
+      });
+
+      toast({
+        title: result.success
+          ? hasil === "LULUS"
+            ? "Calon Santri LULUS"
+            : "Calon Santri Tidak Lulus"
+          : "Gagal",
+        description: result.message,
+        variant: result.success ? undefined : ("destructive" as never),
+      });
+
+      if (result.success) {
+        setCatatanTahap("");
+        await handleOpenDetail(detailData.pendaftaran.id);
+        fetchList();
+      }
+    } catch (error) {
+      console.error("Error saat menetapkan kelulusan:", error);
+      toast({
+        title: "Error",
+        description: "Gagal menetapkan kelulusan. Silakan coba lagi.",
         variant: "destructive" as never,
       });
     } finally {
@@ -715,6 +902,10 @@ export default function VerifikasiPendaftaranPage() {
   const statusFilterLabel =
     STATUS_FILTERS.find((f) => f.value === statusFilter)?.label || statusFilter;
 
+  // Saringan tahap sudah diterapkan server (whereTahap), jadi daftar yang
+  // diterima di sini sudah lengkap untuk halaman ini.
+  const pendaftaranTampil = pendaftaranList;
+
   const buktiTransferPrintUrls = signedUrls?.buktiTransfer ?? [];
 
   // Kelas calon santri yang bisa dipilih saat approve (sesuai jenis kelamin),
@@ -822,6 +1013,27 @@ export default function VerifikasiPendaftaranPage() {
             </button>
           ))}
         </div>
+
+        {/* Filter tahap pembayaran/seleksi (sumbu dua tahap) */}
+        <div className="mt-2 flex flex-wrap gap-2 pb-1">
+          {TAHAP_FILTERS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              onClick={() => {
+                setTahapFilter(f.value);
+                setCurrentPage(1);
+              }}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                tahapFilter === f.value
+                  ? "bg-emerald-600 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
       </Card>
 
       {/* Pendaftar List / Table */}
@@ -840,7 +1052,7 @@ export default function VerifikasiPendaftaranPage() {
               </span>
             </div>
           )}
-          {!loading && pendaftaranList.length === 0 && (
+          {!loading && pendaftaranTampil.length === 0 && (
             <div className="py-12">
               <EmptyState
                 icon={FileX}
@@ -853,7 +1065,7 @@ export default function VerifikasiPendaftaranPage() {
               />
             </div>
           )}
-          {!loading && pendaftaranList.length > 0 && (
+          {!loading && pendaftaranTampil.length > 0 && (
             <>
               <div className="hidden md:block overflow-x-auto">
                 <table className="data-table">
@@ -864,11 +1076,13 @@ export default function VerifikasiPendaftaranPage() {
                       <th className="p-4">Jenjang Tujuan</th>
                       <th className="p-4">Orang Tua / Wali</th>
                       <th className="p-4">Status</th>
+                      <th className="p-4">Kelulusan</th>
+                      <th className="p-4">Pembayaran</th>
                       <th className="p-4 pr-6 text-right">Aksi Verifikasi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {pendaftaranList.map((p) => (
+                    {pendaftaranTampil.map((p) => (
                       <tr key={p.id} className="hover:bg-slate-50/80">
                         <td className="p-4 pl-6 font-mono font-bold text-yellow-700 text-xs">
                           {p.nomorPendaftaran}
@@ -906,6 +1120,13 @@ export default function VerifikasiPendaftaranPage() {
                             namaAdmin={p.kontakWaliDikonfirmasiOleh?.nama}
                           />
                         </td>
+                        <td className="p-4 text-[11px] font-semibold text-slate-700">
+                          {p.statusKelulusan}
+                        </td>
+                        <td className="p-4 text-[11px] text-slate-600 space-y-0.5">
+                          <div>Tahap 1: {p.statusPembayaranTahap1}</div>
+                          <div>Tahap 2: {p.statusPembayaranTahap2}</div>
+                        </td>
                         <td className="p-4 pr-6 text-right">
                           <Button
                             size="sm"
@@ -922,7 +1143,7 @@ export default function VerifikasiPendaftaranPage() {
               </div>
 
               <div className="md:hidden p-4 space-y-3">
-                {pendaftaranList.map((p) => (
+                {pendaftaranTampil.map((p) => (
                   <div
                     key={p.id}
                     className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5 sm:p-4"
@@ -1468,6 +1689,152 @@ export default function VerifikasiPendaftaranPage() {
                   </>
                 ) : detailData?.pendaftaran.status === "MENUNGGU_VERIFIKASI" ? (
                   <>
+                    {/* ---- PANEL PEMBAYARAN DUA TAHAP ----
+                        Satu tempat untuk tiga keputusan berurutan. Hanya tombol
+                        yang relevan dengan tahap berjalan yang ditampilkan,
+                        supaya admin tidak bisa melompati daftar ulang. */}
+                    <div className="w-full rounded-2xl border border-slate-300 bg-slate-50 p-4 space-y-3 text-left">
+                      <h3 className="font-bold text-slate-800 uppercase text-xs m-0">
+                        Pembayaran Dua Tahap
+                      </h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-600">
+                        <p className="m-0">
+                          Kelulusan:{" "}
+                          <strong>{detailData.pendaftaran.statusKelulusan}</strong>
+                        </p>
+                        <p className="m-0">
+                          Tahap 1:{" "}
+                          <strong>
+                            {detailData.pendaftaran.statusPembayaranTahap1}
+                          </strong>
+                        </p>
+                        <p className="m-0">
+                          Tahap 2:{" "}
+                          <strong>
+                            {detailData.pendaftaran.statusPembayaranTahap2}
+                          </strong>
+                        </p>
+                      </div>
+                      <p className="text-[11px] text-slate-500 m-0">
+                        Urutan: verifikasi pembayaran tahap 1 → tetapkan
+                        kelulusan → verifikasi pembayaran tahap 2. Akun wali &amp;
+                        santri hanya dibuat pada langkah terakhir.
+                      </p>
+
+                      <textarea
+                        value={catatanTahap}
+                        onChange={(e) => setCatatanTahap(e.target.value)}
+                        placeholder="Catatan / alasan penolakan (wajib bila menolak)"
+                        className="w-full min-h-[64px] rounded-xl border border-slate-300 bg-white p-2 text-xs"
+                      />
+
+                      <div className="flex flex-wrap gap-2">
+                        {buktiMenunggu("TAHAP_1") && (
+                          <>
+                            <Button
+                              type="button"
+                              onClick={() =>
+                                void handleVerifikasiTahap("TAHAP_1", "TERIMA")
+                              }
+                              disabled={processing}
+                              className="rounded-xl min-h-[40px] text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+                            >
+                              <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                              Verifikasi Tahap 1
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              onClick={() =>
+                                void handleVerifikasiTahap("TAHAP_1", "TOLAK")
+                              }
+                              disabled={processing}
+                              className="rounded-xl min-h-[40px] text-xs font-bold"
+                            >
+                              <XCircle className="h-4 w-4 mr-1.5" />
+                              Tolak Bukti Tahap 1
+                            </Button>
+                          </>
+                        )}
+
+                        {bolehTetapkanKelulusan &&
+                          detailData.pendaftaran.statusPembayaranTahap1 ===
+                            "DITERIMA" &&
+                          detailData.pendaftaran.statusKelulusan ===
+                            "MENUNGGU_SELEKSI" && (
+                            <>
+                              <Button
+                                type="button"
+                                onClick={() =>
+                                  void handleTetapkanKelulusan("LULUS")
+                                }
+                                disabled={processing}
+                                className="rounded-xl min-h-[40px] text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+                              >
+                                <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                                Tetapkan Lulus
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="destructive"
+                                onClick={() =>
+                                  void handleTetapkanKelulusan("TIDAK_LULUS")
+                                }
+                                disabled={processing}
+                                className="rounded-xl min-h-[40px] text-xs font-bold"
+                              >
+                                <XCircle className="h-4 w-4 mr-1.5" />
+                                Tetapkan Tidak Lulus
+                              </Button>
+                            </>
+                          )}
+
+                        {detailData.pendaftaran.statusKelulusan === "LULUS" &&
+                          buktiMenunggu("TAHAP_2") && (
+                            <>
+                              <Button
+                                type="button"
+                                onClick={() =>
+                                  void handleVerifikasiTahap(
+                                    "TAHAP_2",
+                                    "TERIMA",
+                                  )
+                                }
+                                disabled={processing}
+                                className="rounded-xl min-h-[40px] text-xs font-bold bg-yellow-500 hover:bg-yellow-600 text-white"
+                              >
+                                <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                                Verifikasi Tahap 2 &amp; Terbitkan Akun
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="destructive"
+                                onClick={() =>
+                                  void handleVerifikasiTahap("TAHAP_2", "TOLAK")
+                                }
+                                disabled={processing}
+                                className="rounded-xl min-h-[40px] text-xs font-bold"
+                              >
+                                <XCircle className="h-4 w-4 mr-1.5" />
+                                Tolak Bukti Tahap 2
+                              </Button>
+                            </>
+                          )}
+
+                        {/* Kirim ulang tagihan (dipakai setelah notifikasi gagal). */}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => void handleKirimUlangTagihan()}
+                          disabled={processing}
+                          className="rounded-xl min-h-[40px] text-xs font-bold"
+                        >
+                          <Send className="h-4 w-4 mr-1.5" />
+                          Kirim Ulang Notifikasi Pembayaran
+                        </Button>
+                      </div>
+                    </div>
+
                     <Button
                       type="button"
                       variant="outline"
@@ -1482,25 +1849,36 @@ export default function VerifikasiPendaftaranPage() {
                       )}
                       Pengingat WA
                     </Button>
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      onClick={() => setIsRejectDialogOpen(true)}
-                      className="rounded-xl min-h-[44px] text-xs font-bold"
-                    >
-                      <XCircle className="h-4 w-4 mr-1.5" />
-                      Tolak Pendaftaran
-                    </Button>
+                    {bolehTetapkanKelulusan && (
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        onClick={() => setIsRejectDialogOpen(true)}
+                        className="rounded-xl min-h-[44px] text-xs font-bold"
+                      >
+                        <XCircle className="h-4 w-4 mr-1.5" />
+                        Tolak Pendaftaran
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       onClick={() => setIsApproveConfirmOpen(true)}
-                      disabled={processing || !detailData?.pendaftaran.buktiTransfer?.length}
+                      disabled={
+                        processing ||
+                        !detailData?.pendaftaran.buktiTransfer?.length ||
+                        detailData?.pendaftaran.statusKelulusan !== "LULUS" ||
+                        detailData?.pendaftaran.statusPembayaranTahap2 !==
+                          "DITERIMA"
+                      }
                       title={
                         !detailData?.pendaftaran.buktiTransfer?.length
                           ? "Bukti pembayaran belum tersedia. Pendaftaran belum dapat diterima."
-                          : pendaftar?.kontakWaliDikonfirmasiAt
-                            ? undefined
-                            : "Kontak wali belum dikonfirmasi. Anda tetap dapat menerima pendaftaran, namun disarankan untuk mengonfirmasi kontak wali terlebih dahulu."
+                          : detailData?.pendaftaran.statusKelulusan !== "LULUS"
+                            ? "Tetapkan kelulusan (LULUS) lebih dulu melalui panel Pembayaran Dua Tahap."
+                            : detailData?.pendaftaran.statusPembayaranTahap2 !==
+                                "DITERIMA"
+                              ? "Verifikasi pembayaran tahap 2 lebih dulu. Akun dibuat setelah daftar ulang lunas."
+                              : undefined
                       }
                       className="bg-yellow-500 hover:bg-yellow-600 text-white font-bold rounded-xl min-h-[44px] text-xs px-6 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
@@ -1700,7 +2078,7 @@ export default function VerifikasiPendaftaranPage() {
                 className="mb-3"
                 style={{ fontSize: "13px", color: "#475569" }}
               >
-                Menampilkan {pendaftaranList.length} data (halaman {currentPage}{" "}
+                Menampilkan {pendaftaranTampil.length} data (halaman {currentPage}{" "}
                 dari {totalPages}).
               </p>
               <table
@@ -1741,7 +2119,7 @@ export default function VerifikasiPendaftaranPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {pendaftaranList.map((p, idx) => (
+                  {pendaftaranTampil.map((p, idx) => (
                     <tr key={p.id}>
                       <td style={cellStyle}>{idx + 1}</td>
                       <td

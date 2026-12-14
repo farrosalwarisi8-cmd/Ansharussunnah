@@ -82,6 +82,118 @@ transfer ulang, yang langsung mengubahnya ke `MENUNGGU_VERIFIKASI`.
 
 ---
 
+## 1.1 Pembayaran dibagi dua tahap
+
+Sejak fitur pembayaran dua tahap, biaya PPDB **tidak** ditagih sekaligus.
+Ada dua kali bayar, dan keduanya punya gerbang sendiri.
+
+```
+Isi formulir
+  ↓
+Bayar TAHAP 1 = biaya pendaftaran
+  ↓
+Panitia verifikasi bukti tahap 1   → statusPembayaranTahap1 = DITERIMA
+  ↓
+Panitia menetapkan seleksi
+  ├─ TIDAK_LULUS → status = DITOLAK, alasan wajib, tahap 2 tertutup
+  └─ LULUS       → rincian tahap 2 dikirim (WA + email)
+                    ↓
+Bayar TAHAP 2 = daftar ulang + uang gedung + sarpras (SATU transfer)
+                    ↓
+Panitia verifikasi bukti tahap 2  → penerimaan final
+                    ↓
+Akun wali & santri dibuat/ditautkan, kredensial dikirim
+```
+
+### Tiga sumbu status (jangan digabung)
+
+| Kolom | Arti |
+| --- | --- |
+| `Pendaftaran.status` | posisi record di alur panitia (lama, tetap dipakai untuk klaim anti-race) |
+| `Pendaftaran.statusKelulusan` | `MENUNGGU_SELEKSI`, `LULUS`, `TIDAK_LULUS` |
+| `Pendaftaran.statusPembayaranTahap1/2` | `BELUM_BAYAR`, `MENUNGGU_VERIFIKASI`, `DITERIMA`, `DITOLAK` |
+
+Satu nilai `status` TIDAK cukup: dua pendaftaran berstatus
+`MENUNGGU_VERIFIKASI` bisa berada di tahap pembayaran yang berbeda.
+Halaman cek status menurunkan satu label dari helper
+`hitungStatusTampilan()` di `src/app/cek-pendaftaran/kemampuan-status.ts`.
+
+### Aturan keras
+
+1. Bukti pembayaran punya `tahapPembayaran` (`TAHAP_1`/`TAHAP_2`) dan
+   `nominalDiharapkan`. Tahap divalidasi **di server** di
+   `src/actions/bukti-transfer.ts`; nilai dari browser tidak dipercaya.
+2. `nominalDibayar` yang diisi pendaftar adalah **klaim**, bukan bukti. Status
+   lunas hanya dari pemeriksaan admin.
+3. Verifikasi tahap 1 (`verifikasiPembayaranTahap1`) **tidak** membuat akun dan
+   **tidak** mengubah status menjadi `DITERIMA`.
+4. `tetapkanKelulusan` mewajibkan pembayaran tahap 1 `DITERIMA`, kecuali
+   override dengan alasan tertulis (tersimpan di `catatanKelulusan`).
+5. Penerimaan final di `verifikasiPendaftaran` sekarang dijaga gerbang:
+   `statusKelulusan = LULUS` **dan** `statusPembayaranTahap2 = DITERIMA`.
+   `ADMIN_KEUANGAN` hanya boleh memanggil jalur `DITERIMA`; penolakan dan
+   keputusan seleksi tetap milik akademik.
+   Gerbang `tetapkanKelulusan` juga memeriksa `biayaTahap2Siap`.
+6. `verifikasiPembayaranTahap2` memakai state machine `SEDANG_DIPROSES` yang
+   sudah ada, jadi dua admin tidak bisa membuat akun ganda. Bila penerimaan
+   final gagal, tahap 2 dikembalikan ke `MENUNGGU_VERIFIKASI`.
+
+### Nominal
+
+Rumus nominal hanya ada di `src/lib/biaya-ppdb.ts`:
+
+- `hitungBiayaTahap1(biaya)` = `biayaPendaftaran`
+- `hitungBiayaTahap2(biaya)` = `biayaDaftarUlang + biayaUangGedung + biayaSarpras`
+- `hitungTotalBiayaPPDB(biaya)` = informasi saja, bukan nominal transfer awal
+
+Semua komponen disalin (snapshot) ke `Pendaftaran` saat pendaftaran dibuat,
+termasuk `biayaDaftarUlang`. Perubahan tarif admin tidak mengubah pendaftar lama.
+
+### Konfigurasi tahap 2: 0 gratis vs belum diatur
+
+`Jenjang.biayaDaftarUlang` **nullable**. Kolom NULL berarti admin belum pernah
+menyimpan biaya daftar ulang; `0` berarti daftar ulang **gratis**.
+
+- `resolveBiayaJenjang()` mengembalikan `daftarUlangDiatur` untuk membedakan
+  kedua keadaan itu.
+- Saat `LULUS` ditetapkan, snapshot tahap 2 (`biayaDaftarUlang`,
+  `biayaUangGedung`, `biayaSarpras`) ditulis dari konfigurasi yang tersimpan dan
+  `Pendaftaran.biayaTahap2Siap` diubah menjadi `true`.
+- Bila konfigurasi belum disimpan, `LULUS` ditolak dengan pesan:
+  "Konfigurasi biaya tahap 2 belum disimpan. Simpan biaya daftar ulang terlebih
+  dahulu... Nilai 0 boleh digunakan jika daftar ulang gratis." Tidak ada
+  tagihan yang dikirim dan upload tahap 2 tetap terkunci.
+- Upload bukti tahap 2 (`bukti-transfer.ts`) dan verifikasi tahap 2 menolak
+  pendaftaran dengan `biayaTahap2Siap = false`.
+- Nilai `0` ditampilkan sebagai **Gratis** di halaman sukses, WhatsApp, dan email
+  — tidak disembunyikan.
+
+### Akses role
+
+| Fitur | ADMIN_KEUANGAN | GURU / ADMIN AKADEMIK |
+| --- | --- | --- |
+| Menu & halaman Verifikasi Pendaftar | Ya | Ya (guru harus `isAdmin`) |
+| Verifikasi / tolak bukti tahap 1 & 2 | Ya | Ya |
+| Tetapkan LULUS / TIDAK_LULUS | Tidak | Ya |
+| Penerimaan final | otomatis setelah syarat lengkap | otomatis / manual |
+
+Aturan ini satu sumber di `src/lib/akses-ppdb.ts`, dipakai layout, tombol
+client, dan guard server action.
+
+### Notifikasi per event (idempotency key)
+
+| Event | Kunci |
+| --- | --- |
+| Tahap 1 diterima | `pembayaran-tahap-1-diterima:{nomor}:{buktiId}` |
+| LULUS | `lulus:{nomor}` |
+| Tahap 2 diterima | `pembayaran-tahap-2-diterima:{nomor}:{buktiId}` |
+| Bukti ditolak | `pembayaran-ditolak:{nomor}:{buktiId}` |
+
+Template tahap 1 hanya menyebut biaya pendaftaran. Template kelulusan menyebut
+daftar ulang, uang gedung, sarpras, dan totalnya. WhatsApp dan email dikirim
+paralel; kegagalan satu kanal tidak membatalkan status, tetapi dicatat di pesan
+hasil untuk admin.
+
 ## 2. Kredensial: ada dua, dan keduanya berbeda
 
 Ini sumber kebingungan paling sering di alur ini. Pendaftaran punya **dua**

@@ -15,6 +15,7 @@ const nominal = z
 export const updateBiayaJenjangSchema = z.object({
   jenjangId: z.string().min(1, "Jenjang wajib dipilih"),
   biayaPendaftaran: nominal,
+  biayaDaftarUlang: nominal,
   biayaUangGedung: nominal,
   biayaSarpras: nominal,
 })

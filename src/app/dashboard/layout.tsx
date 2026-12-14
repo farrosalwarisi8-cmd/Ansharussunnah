@@ -8,6 +8,7 @@ import { headers } from "next/headers"
 import { Role } from "@prisma/client"
 import { DashboardProvider, type DashboardUser, type ChildStudent } from "@/components/dashboard/dashboard-context"
 import { DashboardNavWrapper } from "@/components/dashboard/dashboard-nav-wrapper"
+import { bolehVerifikasiPembayaranPPDB } from "@/lib/akses-ppdb"
 
 export const metadata: Metadata = {
   robots: {
@@ -27,8 +28,11 @@ const ADMIN_MANAGEMENT_PREFIXES = [
   "/dashboard/periode-ajaran",
   "/dashboard/kelola-akun-keuangan",
   "/dashboard/kenaikan-kelas",
-  "/dashboard/verifikasi-pendaftaran",
 ]
+
+// Verifikasi pendaftaran punya aturan sendiri: ADMIN_KEUANGAN ikut mengelola
+// pembayaran tahap 1 & 2 (tidak untuk keputusan kelulusan — itu dijaga action).
+const VERIFIKASI_PENDAFTARAN_PREFIXES = ["/dashboard/verifikasi-pendaftaran"]
 
 const KEUNGAN_ONLY_PREFIXES = ["/dashboard/keuangan", "/dashboard/daftar-siswa"]
 
@@ -45,6 +49,12 @@ const NILAI_PREFIXES = ["/dashboard/rekap-nilai", "/dashboard/rapor"]
 
 function isAdminManagementRoute(pathname: string): boolean {
   return ADMIN_MANAGEMENT_PREFIXES.some(
+    (p) => pathname === p || pathname.startsWith(p + "/")
+  )
+}
+
+function isVerifikasiPendaftaranRoute(pathname: string): boolean {
+  return VERIFIKASI_PENDAFTARAN_PREFIXES.some(
     (p) => pathname === p || pathname.startsWith(p + "/")
   )
 }
@@ -104,6 +114,13 @@ export default async function DashboardLayout({
       // Aturan permission tidak berubah — pengguna tetap dijauhkan dari route,
       // hanya tujuan redirect ditandai agar beranda menampilkan banner
       // "Akses ditolak" yang sudah didesain.
+      redirect("/dashboard?akses=ditolak")
+    }
+
+    if (
+      isVerifikasiPendaftaranRoute(pathname) &&
+      !bolehVerifikasiPembayaranPPDB(user.role, user.isAdmin)
+    ) {
       redirect("/dashboard?akses=ditolak")
     }
 

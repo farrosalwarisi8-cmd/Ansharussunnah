@@ -179,7 +179,7 @@ describe("uploadBuktiTransferPendaftaran — Status & Token", () => {
     const result = await uploadBuktiTransferPendaftaran(makeFormData());
 
     expect(result.success).toBe(false);
-    expect(result.message).toContain("DITERIMA");
+    expect(result.message).toContain("sudah diterima");
     expect(mockStorageUpload).not.toHaveBeenCalled();
   });
 

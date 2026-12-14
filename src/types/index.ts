@@ -105,6 +105,7 @@ export type JenjangWithKelas = Prisma.JenjangGetPayload<{
             user: true;
           };
         };
+        jenjang: true;
         _count: {
           select: {
             siswa: true;
@@ -114,6 +115,38 @@ export type JenjangWithKelas = Prisma.JenjangGetPayload<{
     };
   };
 }>;
+
+/** Varian client-safe: Decimal jenjang sudah number|null. */
+export type JenjangClient = Omit<
+  Jenjang,
+  | "tarifSppBulanan"
+  | "biayaPendaftaranPPDB"
+  | "biayaUangGedung"
+  | "biayaSarpras"
+  | "biayaDaftarUlang"
+> & {
+  tarifSppBulanan: number | null;
+  biayaPendaftaranPPDB: number | null;
+  biayaUangGedung: number | null;
+  biayaSarpras: number | null;
+  biayaDaftarUlang: number | null;
+};
+
+export type KelasClient = Omit<KelasWithRelations, "jenjang"> & {
+  jenjang: JenjangClient;
+};
+
+export type JenjangWithKelasClient = JenjangClient & {
+  kelas: Array<
+    Omit<Kelas, "jenjang"> & {
+      jenjang: JenjangClient;
+      waliKelas: (Prisma.GuruGetPayload<{
+        include: { user: true };
+      }> & { deleted_at?: Date | string | null }) | null;
+      _count: { siswa: number };
+    }
+  >;
+};
 
 export type PendaftaranWithRelations = Prisma.PendaftaranGetPayload<{
   include: {

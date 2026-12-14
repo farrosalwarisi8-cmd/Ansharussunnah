@@ -176,7 +176,11 @@ describe("template pesan WhatsApp", () => {
     })
 
     expect(pesan).toContain("REG-2026-00001")
-    expect(pesan).toContain("Rp 925.000")
+    // Hanya tahap 1 yang ditagih sekarang; total gabungan 925.000 tidak boleh
+    // muncul sebagai nominal transfer.
+    expect(pesan).toContain("Rp 75.000")
+    expect(pesan).toContain("PEMBAYARAN TAHAP 1")
+    expect(pesan).not.toContain("925.000")
     expect(pesan).toContain("321301015889536")
     expect(pesan).toContain("/pendaftaran/sukses?nomor=REG-2026-00001")
     expect(pesan).toContain("Kartu Keluarga (KK)")

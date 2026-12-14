@@ -63,3 +63,172 @@ export const KEMAMPUAN_BY_STATUS: Record<string, KemampuanStatus> = {
     panelClass: "bg-emerald-50 border-emerald-200 text-emerald-900",
   },
 };
+
+// ============================================================
+// Status tampilan untuk pembayaran DUA TAHAP
+// ============================================================
+//
+// `KEMAMPUAN_BY_STATUS` di atas menghitung dari satu enum `status`. Sejak
+// pembayaran dibagi dua tahap, satu nilai `status` tidak lagi cukup: dua
+// pendaftaran berstatus MENUNGGU_VERIFIKASI bisa berada di tahap yang berbeda.
+//
+// Helper ini menurunkan SATU status tampilan yang mudah dibaca wali santri
+// dari tiga sumbu: status alur, status kelulusan, dan status pembayaran tiap
+// tahap. Urutannya penting: keputusan final (DITERIMA / TIDAK_LULUS) diperiksa
+// sebelum urusan pembayaran.
+
+export type StatusTampilan = {
+  kode:
+    | "DITERIMA"
+    | "TIDAK_LULUS"
+    | "LULUS_MENUNGGU_DAFTAR_ULANG"
+    | "LULUS_BUKTI_TAHAP_2_DITOLAK"
+    | "MENUNGGU_VERIFIKASI_TAHAP_2"
+    | "DITOLAK"
+    | "BUKTI_TAHAP_1_DITOLAK"
+    | "MENUNGGU_VERIFIKASI_TAHAP_1"
+    | "MENUNGGU_SELEKSI"
+    | "MENUNGGU_PEMBAYARAN_TAHAP_1"
+  judul: string
+  penjelasan: string
+  bolehBuktiTahap1: boolean
+  bolehBuktiTahap2: boolean
+  panelClass: string
+}
+
+export function hitungStatusTampilan(p: {
+  status: string
+  statusKelulusan?: string | null
+  statusPembayaranTahap1?: string | null
+  statusPembayaranTahap2?: string | null
+}): StatusTampilan {
+  const tahap1 = p.statusPembayaranTahap1 ?? "BELUM_BAYAR"
+  const tahap2 = p.statusPembayaranTahap2 ?? "BELUM_BAYAR"
+
+  if (p.status === "DITERIMA") {
+    return {
+      kode: "DITERIMA",
+      judul: "Pendaftaran Diterima",
+      penjelasan:
+        "Selamat, pendaftaran sudah final. Akun wali dan santri sudah dibuat; kelengkapan berkas dilanjutkan dari dashboard wali.",
+      bolehBuktiTahap1: false,
+      bolehBuktiTahap2: false,
+      panelClass: "bg-emerald-50 border-emerald-200 text-emerald-900",
+    }
+  }
+
+  if (p.statusKelulusan === "TIDAK_LULUS") {
+    return {
+      kode: "TIDAK_LULUS",
+      judul: "Belum Lulus Seleksi",
+      penjelasan:
+        "Calon santri belum lulus seleksi pada gelombang ini. Pembayaran tahap 2 tidak dibuka. Silakan baca catatan panitia dan hubungi admin bila perlu penjelasan.",
+      bolehBuktiTahap1: false,
+      bolehBuktiTahap2: false,
+      panelClass: "bg-rose-50 border-rose-200 text-rose-900",
+    }
+  }
+
+  if (p.statusKelulusan === "LULUS") {
+    if (tahap2 === "MENUNGGU_VERIFIKASI") {
+      return {
+        kode: "MENUNGGU_VERIFIKASI_TAHAP_2",
+        judul: "Menunggu Verifikasi Pembayaran Tahap 2",
+        penjelasan:
+          "Bukti pembayaran tahap 2 (daftar ulang, uang gedung, sarpras) sudah diterima dan sedang diperiksa panitia.",
+        bolehBuktiTahap1: false,
+        bolehBuktiTahap2: false,
+        panelClass: "bg-sky-50 border-sky-200 text-sky-900",
+      }
+    }
+    if (tahap2 === "DITOLAK") {
+      return {
+        kode: "LULUS_BUKTI_TAHAP_2_DITOLAK",
+        judul: "Bukti Tahap 2 Perlu Diunggah Ulang",
+        penjelasan:
+          "Bukti pembayaran tahap 2 belum dapat diterima. Status LULUS tetap berlaku; silakan baca catatan panitia lalu unggah bukti baru.",
+        bolehBuktiTahap1: false,
+        bolehBuktiTahap2: true,
+        panelClass: "bg-amber-50 border-amber-200 text-amber-900",
+      }
+    }
+    if (tahap2 === "DITERIMA") {
+      return {
+        kode: "DITERIMA",
+        judul: "Pendaftaran Diterima",
+        penjelasan:
+          "Pembayaran tahap 2 sudah diverifikasi. Penerimaan final sedang diselesaikan panitia.",
+        bolehBuktiTahap1: false,
+        bolehBuktiTahap2: false,
+        panelClass: "bg-emerald-50 border-emerald-200 text-emerald-900",
+      }
+    }
+    return {
+      kode: "LULUS_MENUNGGU_DAFTAR_ULANG",
+      judul: "LULUS — Menunggu Daftar Ulang",
+      penjelasan:
+        "Calon santri LULUS seleksi. Silakan bayar biaya daftar ulang, uang gedung, dan sarana prasarana (tahap 2) sesuai rincian, lalu unggah satu bukti pembayaran.",
+      bolehBuktiTahap1: false,
+      bolehBuktiTahap2: true,
+      panelClass: "bg-emerald-50 border-emerald-200 text-emerald-900",
+    }
+  }
+
+  if (p.status === "DITOLAK") {
+    return {
+      kode: "DITOLAK",
+      judul: "Pendaftaran Ditolak",
+      penjelasan:
+        "Perbaiki sesuai catatan panitia, lalu unggah ulang bukti pembayaran tahap 1 untuk pengajuan ulang.",
+      bolehBuktiTahap1: true,
+      bolehBuktiTahap2: false,
+      panelClass: "bg-rose-50 border-rose-200 text-rose-900",
+    }
+  }
+
+  if (tahap1 === "MENUNGGU_VERIFIKASI") {
+    return {
+      kode: "MENUNGGU_VERIFIKASI_TAHAP_1",
+      judul: "Menunggu Verifikasi Pembayaran Tahap 1",
+      penjelasan:
+        "Bukti pembayaran tahap 1 (biaya pendaftaran) sudah diterima dan sedang diperiksa panitia. Belum ada pembayaran lain yang perlu dilakukan.",
+      bolehBuktiTahap1: false,
+      bolehBuktiTahap2: false,
+      panelClass: "bg-sky-50 border-sky-200 text-sky-900",
+    }
+  }
+
+  if (tahap1 === "DITERIMA") {
+    return {
+      kode: "MENUNGGU_SELEKSI",
+      judul: "Menunggu Seleksi Panitia",
+      penjelasan:
+        "Pembayaran tahap 1 sudah lunas. Pendaftaran sedang menunggu hasil seleksi. Kami akan mengirim instruksi tahap 2 bila calon santri LULUS.",
+      bolehBuktiTahap1: false,
+      bolehBuktiTahap2: false,
+      panelClass: "bg-indigo-50 border-indigo-200 text-indigo-900",
+    }
+  }
+
+  if (tahap1 === "DITOLAK") {
+    return {
+      kode: "BUKTI_TAHAP_1_DITOLAK",
+      judul: "Bukti Tahap 1 Perlu Diunggah Ulang",
+      penjelasan:
+        "Bukti pembayaran tahap 1 belum dapat diterima. Silakan baca catatan panitia lalu unggah bukti baru.",
+      bolehBuktiTahap1: true,
+      bolehBuktiTahap2: false,
+      panelClass: "bg-amber-50 border-amber-200 text-amber-900",
+    }
+  }
+
+  return {
+    kode: "MENUNGGU_PEMBAYARAN_TAHAP_1",
+    judul: "Menunggu Pembayaran Tahap 1",
+    penjelasan:
+      "Transfer biaya pendaftaran (tahap 1) sesuai rincian, lalu unggah bukti transfer. Biaya daftar ulang baru dibayar setelah calon santri LULUS.",
+    bolehBuktiTahap1: true,
+    bolehBuktiTahap2: false,
+    panelClass: "bg-amber-50 border-amber-200 text-amber-900",
+  }
+}
