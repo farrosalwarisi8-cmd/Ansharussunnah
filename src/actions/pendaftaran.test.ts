@@ -1,6 +1,7 @@
 // src/actions/pendaftaran.test.ts
 
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { createHash } from "crypto"
 
 // ========================================================
 // Mocks — di-hoist agar tersedia sebelum import modul
@@ -1018,6 +1019,158 @@ describe("createPendaftaran — Rate Limiting", () => {
       (c) => (c[0] as string).startsWith("create-pendaftaran-hp:")
     )?.[0]
     expect(identifier).toBe("create-pendaftaran-hp:6281234567890")
+  })
+})
+
+// ========================================================
+// 4b. Log Penolakan Terstruktur
+// ========================================================
+
+describe("createPendaftaran — Log Penolakan", () => {
+  const KODE = "AB12CD"
+  let warnSpy: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    warnSpy.mockRestore()
+  })
+
+  function fd(extra: Record<string, string> = {}) {
+    return makeFormData({ ...baseData, kodeReferensi: KODE, ...extra })
+  }
+
+  /** Log penolakan TERAKHIR — satu `it` bisa menjalankan beberapa skenario. */
+  function logPenolakan(): Record<string, unknown> {
+    const calls = warnSpy.mock.calls.filter(
+      (c: unknown[]) => c[0] === "createPendaftaran ditolak"
+    )
+    expect(calls.length, "log penolakan tidak ditemukan").toBeGreaterThan(0)
+    return calls[calls.length - 1][1] as Record<string, unknown>
+  }
+
+  it("mencatat alasan rate_limit_ip beserta hash IP 8 karakter dan kode referensi", async () => {
+    mockRateLimitAsync.mockResolvedValue({ success: false, remaining: 0, resetAt: 0 })
+
+    const result = await createPendaftaran(fd())
+    expect(result.success).toBe(false)
+
+    const detail = logPenolakan()
+    expect(detail.alasan).toBe("rate_limit_ip")
+    expect(detail.jenjangId).toBe("jenjang-1")
+    expect(detail.kelasId).toBe("kelas-1")
+    expect(detail.kodeReferensi).toBe(KODE)
+    expect(detail.ipHash).toBe(
+      createHash("sha256").update("127.0.0.1").digest("hex").slice(0, 8)
+    )
+    expect(String(detail.ipHash)).toHaveLength(8)
+  })
+
+  it("tidak pernah mencatat IP mentah, nama, HP, atau email", async () => {
+    mockRateLimitAsync.mockResolvedValue({ success: false, remaining: 0, resetAt: 0 })
+
+    await createPendaftaran(fd())
+
+    const teks = JSON.stringify(logPenolakan())
+    expect(teks).not.toContain("127.0.0.1")
+    expect(teks).not.toContain(baseData.namaLengkap)
+    expect(teks).not.toContain(baseData.namaOrangTua)
+    expect(teks).not.toContain(baseData.noHpOrangTua)
+    expect(teks).not.toContain(baseData.emailOrangTua)
+  })
+
+  it("mencatat setiap jalur penolakan dengan kode alasannya masing-masing", async () => {
+    // jenjang tidak ditemukan
+    mockJenjangFindUnique.mockResolvedValue(null)
+    expect((await createPendaftaran(fd())).success).toBe(false)
+    expect(logPenolakan().alasan).toBe("jenjang_tidak_ditemukan")
+
+    // kelas tidak valid
+    mockJenjangFindUnique.mockResolvedValue(mockJenjang)
+    mockKelasFindFirst.mockResolvedValueOnce(null)
+    expect((await createPendaftaran(fd())).success).toBe(false)
+    expect(logPenolakan().alasan).toBe("kelas_tidak_valid")
+
+    // gender tidak cocok
+    mockKelasFindFirst.mockResolvedValueOnce({
+      id: "kelas-akhwat",
+      nama: "Kelas 3",
+      kapasitas: 30,
+      jenisKelamin: "PEREMPUAN",
+      _count: { siswa: 1 },
+    })
+    expect((await createPendaftaran(fd())).success).toBe(false)
+    expect(logPenolakan().alasan).toBe("gender_tidak_cocok")
+
+    // kelas penuh
+    mockKelasFindFirst.mockResolvedValueOnce({
+      id: "kelas-1",
+      nama: "Kelas 1",
+      kapasitas: 30,
+      _count: { siswa: 30 },
+    })
+    expect((await createPendaftaran(fd())).success).toBe(false)
+    expect(logPenolakan().alasan).toBe("kelas_penuh")
+  })
+
+  it("mencatat rate_limit_kontak, duplikat_aktif, dan NISN duplikat", async () => {
+    // rate limit per kontak
+    mockRateLimitAsync.mockImplementation(async (identifier: string) => ({
+      success: !identifier.startsWith("create-pendaftaran-email:"),
+    }))
+    expect((await createPendaftaran(fd())).success).toBe(false)
+    expect(logPenolakan().alasan).toBe("rate_limit_kontak")
+
+    // duplikat aktif
+    mockRateLimitAsync.mockResolvedValue({ success: true })
+    mockPendaftaranFindFirst.mockResolvedValueOnce({
+      nomorPendaftaran: "REG-2026-00001",
+      status: "MENUNGGU_PEMBAYARAN",
+    })
+    expect((await createPendaftaran(fd())).success).toBe(false)
+    expect(logPenolakan().alasan).toBe("duplikat_aktif")
+
+    // NISN sudah dipakai siswa terdaftar
+    mockSiswaFindUnique.mockResolvedValue({ id: "siswa-1", user: { nama: "X" } })
+    expect((await createPendaftaran(fd({ nisn: "0081234567" }))).success).toBe(false)
+    expect(logPenolakan().alasan).toBe("nisn_sudah_terdaftar")
+
+    // NISN duplikat pendaftaran aktif lain
+    mockSiswaFindUnique.mockResolvedValue(null)
+    mockPendaftaranFindFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "pend-lain", status: "MENUNGGU_VERIFIKASI" })
+    expect((await createPendaftaran(fd({ nisn: "0081234567" }))).success).toBe(false)
+    expect(logPenolakan().alasan).toBe("nisn_duplikat_pendaftaran")
+  })
+
+  it("mencatat dokumen_tidak_valid untuk path dokumen di luar alur pendaftaran", async () => {
+    const result = await createPendaftaran(
+      fd({ dokKartuKeluarga: "https://contoh.test/kk.jpg" })
+    )
+
+    expect(result.success).toBe(false)
+    expect(logPenolakan().alasan).toBe("dokumen_tidak_valid")
+  })
+
+  it("tidak mencatat log penolakan saat pendaftaran berhasil", async () => {
+    const result = await createPendaftaran(fd())
+
+    expect(result.success).toBe(true)
+    const ada = warnSpy.mock.calls.some(
+      (c: unknown[]) => c[0] === "createPendaftaran ditolak"
+    )
+    expect(ada).toBe(false)
+  })
+
+  it("mengabaikan kode referensi yang bentuknya tidak masuk akal", async () => {
+    mockRateLimitAsync.mockResolvedValue({ success: false, remaining: 0, resetAt: 0 })
+
+    await createPendaftaran(makeFormData({ ...baseData, kodeReferensi: "<script>" }))
+
+    expect(logPenolakan().kodeReferensi).toBeNull()
   })
 })
 

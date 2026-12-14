@@ -23,6 +23,7 @@ import { normalisasiEmail, normalisasiNoHp } from "@/lib/kontak"
 import { runAfterResponse } from "@/lib/after-response"
 import { hitungTokenAksesExpiraAt, hashTokenAkses } from "@/lib/pendaftaran-token"
 import { hashTokenAkses as hashResumeToken } from "@/lib/pendaftaran-token"
+import { logPenolakanPendaftaran, normalisasiKodeReferensi } from "@/lib/penolakan-pendaftaran"
 
 const MAX_RETRY = 5
 
@@ -77,12 +78,24 @@ export async function createPendaftaran(
     // pendaftaran sah dari jaringan yang sama dalam waktu singkat. IP yang tidak
     // bisa ditentukan ("unknown") tidak di-rate-limit — lihat rateLimitAsync().
     const ip = await getClientIpFromHeaders()
+
+    // Kode referensi (6 karakter, dibuat klien) dipakai wali untuk melaporkan
+    // kegagalan ke admin. Dicatat di log penolakan, TIDAK disimpan di database.
+    const kodeReferensi = normalisasiKodeReferensi(formData.get("kodeReferensi"))
+    // Id tujuan dibaca mentah dari form supaya penolakan SEBELUM validasi
+    // schema (rate limit) tetap bisa dicatat tanpa membawa data pribadi.
+    const idUntukLog: { jenjangId: string | null; kelasId: string | null } = {
+      jenjangId: ((formData.get("jenjangTujuanId") as string | null) ?? "").trim() || null,
+      kelasId: ((formData.get("kelasTujuanId") as string | null) ?? "").trim() || null,
+    }
+
     const limiter = await rateLimitAsync(`create-pendaftaran:${ip}`, {
       maxRequests: 30,
       windowMs: 10 * 60 * 1000,
     })
 
     if (!limiter.success) {
+      logPenolakanPendaftaran({ alasan: "rate_limit_ip", ...idUntukLog, ip, kodeReferensi })
       return {
         success: false,
         message: "Terlalu banyak permintaan pendaftaran. Silakan coba lagi dalam 10 menit.",
@@ -125,6 +138,7 @@ export async function createPendaftaran(
         if (!errors[field]) errors[field] = []
         errors[field].push(issue.message)
       })
+      logPenolakanPendaftaran({ alasan: "validasi_gagal", ...idUntukLog, ip, kodeReferensi })
       return {
         success: false,
         message: "Data pendaftaran tidak valid",
@@ -155,6 +169,7 @@ export async function createPendaftaran(
     })
 
     if (!limiterPerKontak.success) {
+      logPenolakanPendaftaran({ alasan: "rate_limit_kontak", ...idUntukLog, ip, kodeReferensi })
       return {
         success: false,
         message: `Terlalu banyak pendaftaran dari kontak ini dalam 24 jam terakhir (maksimal ${MAX_PENDAFTARAN_PER_KONTAK_PER_HARI}). Mohon hubungi admin sekolah jika Anda perlu mendaftar lebih dari itu.`,
@@ -165,6 +180,7 @@ export async function createPendaftaran(
       where: { id: data.jenjangTujuanId },
     })
     if (!jenjang) {
+      logPenolakanPendaftaran({ alasan: "jenjang_tidak_ditemukan", ...idUntukLog, ip, kodeReferensi })
       return { success: false, message: "Jenjang tujuan tidak ditemukan" }
     }
 
@@ -180,6 +196,7 @@ export async function createPendaftaran(
         },
       })
       if (!kelas) {
+        logPenolakanPendaftaran({ alasan: "kelas_tidak_valid", ...idUntukLog, ip, kodeReferensi })
         return {
           success: false,
           message: "Kelas tujuan tidak valid untuk jenjang yang dipilih",
@@ -189,6 +206,7 @@ export async function createPendaftaran(
       // ✅ Validasi kecocokan gender calon siswa dengan kelas tujuan
       if (!siswaCocokKelas(data.jenisKelamin, kelas.jenisKelamin)) {
         const labelKelas = kelas.jenisKelamin === "LAKI_LAKI" ? "Ikhwan" : "Akhwat"
+        logPenolakanPendaftaran({ alasan: "gender_tidak_cocok", ...idUntukLog, ip, kodeReferensi })
         return {
           success: false,
           message: `Kelas "${kelas.nama}" adalah kelas khusus ${labelKelas} dan hanya dapat diisi oleh calon santri ${labelKelas}. Pilih kelas yang sesuai jenis kelamin.`,
@@ -197,6 +215,7 @@ export async function createPendaftaran(
 
       // ✅ Validasi kapasitas kelas
       if (kelas.kapasitas > 0 && kelas._count.siswa >= kelas.kapasitas) {
+        logPenolakanPendaftaran({ alasan: "kelas_penuh", ...idUntukLog, ip, kodeReferensi })
         return {
           success: false,
           message: `Kelas "${kelas.nama}" sudah penuh (${kelas._count.siswa}/${kelas.kapasitas})`,
@@ -286,6 +305,7 @@ export async function createPendaftaran(
         duplikatAktif.status === StatusPendaftaran.MENUNGGU_PEMBAYARAN
           ? `Sudah ada pendaftaran aktif untuk kontak ini yang menunggu pembayaran. Gunakan nomor pendaftaran yang diterima saat mendaftar untuk melanjutkan pembayaran dan upload bukti transfer.`
           : `Sudah ada pendaftaran aktif untuk kontak ini yang sedang diverifikasi admin. Gunakan nomor pendaftaran yang diterima saat mendaftar untuk mengecek status.`
+      logPenolakanPendaftaran({ alasan: "duplikat_aktif", ...idUntukLog, ip, kodeReferensi })
       return { success: false, message: pesan }
     }
 
@@ -321,6 +341,7 @@ export async function createPendaftaran(
       ])
 
       if (nisnSiswa) {
+        logPenolakanPendaftaran({ alasan: "nisn_sudah_terdaftar", ...idUntukLog, ip, kodeReferensi })
         return {
           success: false,
           message: `NISN "${data.nisn}" sudah terdaftar atas nama santri lain. Mohon gunakan NISN yang benar atau hubungi admin sekolah.`,
@@ -328,6 +349,7 @@ export async function createPendaftaran(
       }
 
       if (nisnPendaftaran) {
+        logPenolakanPendaftaran({ alasan: "nisn_duplikat_pendaftaran", ...idUntukLog, ip, kodeReferensi })
         return {
           success: false,
           message: `NISN "${data.nisn}" sudah digunakan pada pendaftaran aktif lain yang sedang ${
@@ -360,6 +382,7 @@ export async function createPendaftaran(
     )
     for (const p of dokumenPaths) {
       if (!isValidDokumenPath(p)) {
+        logPenolakanPendaftaran({ alasan: "dokumen_tidak_valid", ...idUntukLog, ip, kodeReferensi })
         return {
           success: false,
           message: "File dokumen tidak valid. Silakan unggah ulang dokumen.",
@@ -367,6 +390,7 @@ export async function createPendaftaran(
       }
     }
     if (dokLainnya.length > 3) {
+      logPenolakanPendaftaran({ alasan: "dokumen_terlalu_banyak", ...idUntukLog, ip, kodeReferensi })
       return {
         success: false,
         message: "Maksimal 3 dokumen tambahan yang dapat diunggah",
@@ -628,6 +652,7 @@ export async function createPendaftaran(
             }
           }
 
+          logPenolakanPendaftaran({ alasan: "draft_finalized_tanpa_nomor", ...idUntukLog, ip, kodeReferensi })
           return {
             success: false,
             message:
@@ -650,6 +675,7 @@ export async function createPendaftaran(
     }
 
     console.error("Gagal men-generate nomor pendaftaran yang unik:", lastError)
+    logPenolakanPendaftaran({ alasan: "nomor_pendaftaran_padat", ...idUntukLog, ip, kodeReferensi })
     return {
       success: false,
       message: "Sistem sedang padat. Silakan dicoba beberapa saat lagi.",

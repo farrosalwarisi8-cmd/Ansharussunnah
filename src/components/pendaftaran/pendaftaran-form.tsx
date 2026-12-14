@@ -57,6 +57,22 @@ import {
   Globe,
 } from "lucide-react"
 
+// Huruf/angka tanpa pasangan yang mudah tertukar (0/O, 1/I/L) supaya kode
+// referensi aman dibacakan lewat telepon atau diketik ulang.
+const KODE_REFERENSI_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+/** Kode referensi pendek (6 karakter) untuk melaporkan kegagalan ke admin. */
+function buatKodeReferensi(): string {
+  let kode = ""
+  for (let i = 0; i < 6; i++) {
+    kode +=
+      KODE_REFERENSI_CHARS[
+        Math.floor(Math.random() * KODE_REFERENSI_CHARS.length)
+      ]
+  }
+  return kode
+}
+
 // ============================================
 // STEP DEFINITIONS
 // ============================================
@@ -757,6 +773,11 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
     setDokumenGagal(null)
     setStatusDokumen(null)
 
+    // Kode referensi dibuat SEKALI di awal submit, dikirim ke server, dan
+    // ditampilkan di pesan error. Admin bisa mencocokkannya dengan log server.
+    const kode = buatKodeReferensi()
+    const denganKode = (pesan: string) => `${pesan} (Kode: ${kode})`
+
     // File yang berhasil diunggah ke temp — dibersihkan jika proses gagal
     // (best-effort; jika RLS bucket tidak mengizinkan delete, file yatim
     // akan dibersihkan oleh job retensi temp di luar form).
@@ -832,6 +853,8 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
       // mengembalikan nomor yang sama, bukan membuat pendaftaran kedua.
       if (draftResumeToken) formData.append("draftToken", draftResumeToken)
 
+      formData.append("kodeReferensi", kode)
+
       const result = await createPendaftaran(formData)
 
       if (result.success && result.data) {
@@ -863,9 +886,11 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
               .join(" ")
           : ""
         setServerError(
-          [result.message || "Terjadi kesalahan. Silakan coba lagi.", detail]
-            .filter(Boolean)
-            .join(" ")
+          denganKode(
+            [result.message || "Terjadi kesalahan. Silakan coba lagi.", detail]
+              .filter(Boolean)
+              .join(" ")
+          )
         )
         await cleanupUploadedFiles()
       }
@@ -882,9 +907,11 @@ export function PendaftaranForm({ jenjangList, biayaPPDB }: PendaftaranFormProps
         )
 
       setServerError(
-        halamanUsang
-          ? "Halaman ini sudah usang karena aplikasi baru saja diperbarui. Muat ulang halaman ini (Ctrl+Shift+R, atau tarik ke bawah di HP) lalu kirim ulang. Data draft teks Anda tetap tersimpan; berkas perlu dipilih ulang."
-          : "Terjadi kesalahan saat mengirim pendaftaran. Silakan muat ulang halaman lalu coba lagi. Jika tetap gagal, hubungi admin sekolah."
+        denganKode(
+          halamanUsang
+            ? "Halaman ini sudah usang karena aplikasi baru saja diperbarui. Muat ulang halaman ini (Ctrl+Shift+R, atau tarik ke bawah di HP) lalu kirim ulang. Data draft teks Anda tetap tersimpan; berkas perlu dipilih ulang."
+            : "Terjadi kesalahan saat mengirim pendaftaran. Silakan muat ulang halaman lalu coba lagi. Jika tetap gagal, hubungi admin sekolah."
+        )
       )
       await cleanupUploadedFiles()
     } finally {
