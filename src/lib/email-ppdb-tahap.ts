@@ -221,3 +221,59 @@ export async function sendPembayaranTahap2DiterimaEmail(params: {
     html: buildPembayaranTahap2DiterimaEmail(rest),
   })
 }
+
+/** Token akses pendaftaran diterbitkan ulang oleh panitia. Token lama langsung tidak berlaku. */
+export function buildTokenBaruEmail(params: {
+  namaOrangTua: string
+  namaSiswa: string
+  nomorPendaftaran: string
+  tokenBaru: string
+  kontakWa: string
+  namaKontakWa: string | null
+}): string {
+  const namaOrangTua = escapeHtml(params.namaOrangTua)
+  const namaSiswa = escapeHtml(params.namaSiswa)
+  const nomorPendaftaran = escapeHtml(params.nomorPendaftaran)
+  const tokenBaru = escapeHtml(params.tokenBaru)
+  const waNomor = params.kontakWa.replace(/\D/g, "")
+  const namaKontakWa = escapeHtml(params.namaKontakWa ?? "Admin PPDB")
+  const url = `${getBaseUrl()}/pendaftaran/sukses?nomor=${encodeURIComponent(
+    params.nomorPendaftaran
+  )}`
+  return kerangkaEmail(
+    "Token Akses Baru Diterbitkan",
+    `
+      <p>Assalamu&rsquo;alaikum, <strong>${namaOrangTua}</strong>,</p>
+      <p>Panitia menerbitkan <strong>token akses baru</strong> untuk pendaftaran <strong>${namaSiswa}</strong>.</p>
+      <p>Nomor pendaftaran: <strong>${nomorPendaftaran}</strong></p>
+      <p>Token akses baru Anda:</p>
+      <p style="font-size: 18px; font-weight: bold; word-break: break-all; background: #f8fafc; padding: 12px; border-radius: 8px;">${tokenBaru}</p>
+      <p><strong>PERINGATAN:</strong> token akses lama <strong>tidak berlaku lagi</strong>. Gunakan token baru ini untuk mengunggah bukti pembayaran dan dokumen pendaftaran.</p>
+      <p>Token ini berlaku 90 hari sejak diterbitkan.</p>
+      <p>Buka halaman berikut, masukkan nomor pendaftaran dan token baru, lalu unggah berkasnya:<br><a href="${url}">${url}</a></p>
+      <p>Jaga kerahasiaan token ini. Jangan bagikan kepada siapa pun selain keluarga.</p>
+      <p style="font-size: 14px; color: #475569;">Pertanyaan? WhatsApp <a href="https://wa.me/${waNomor}" style="color: #16a34a; font-weight: bold;">${namaKontakWa}</a>.</p>
+    `
+  )
+}
+
+export async function sendTokenBaruEmail(params: {
+  namaOrangTua: string
+  emailOrangTua: string
+  namaSiswa: string
+  nomorPendaftaran: string
+  tokenBaru: string
+  kontakWa: string
+  namaKontakWa: string | null
+  waktuTerbit: Date
+}) {
+  const { emailOrangTua, waktuTerbit, ...rest } = params
+  return sendEmail({
+    to: emailOrangTua,
+    jenisEmail: "token_baru",
+    // Satu key per penerbitan: token baru selalu unik, jadi tidak pernah ter-dedupe.
+    idempotencyKey: `token-baru:${params.nomorPendaftaran}:${waktuTerbit.getTime()}`,
+    subject: `Token Akses Baru Diterbitkan — ${params.nomorPendaftaran}`,
+    html: buildTokenBaruEmail(rest),
+  })
+}

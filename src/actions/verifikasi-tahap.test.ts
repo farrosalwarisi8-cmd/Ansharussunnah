@@ -26,8 +26,10 @@ const {
   mockEmailTahap2,
   mockEmailLulus,
   mockEmailDitolak,
-  mockWaTagihanTahap1,
+    mockWaTagihanTahap1,
   mockEmailTagihanTahap1,
+  mockWaTokenBaru,
+  mockEmailTokenBaru,
 } = vi.hoisted(() => ({
   mockFindUnique: vi.fn(),
   mockBuktiUpdateMany: vi.fn(),
@@ -48,6 +50,8 @@ const {
   mockEmailDitolak: vi.fn(),
   mockWaTagihanTahap1: vi.fn(),
   mockEmailTagihanTahap1: vi.fn(),
+  mockWaTokenBaru: vi.fn(),
+  mockEmailTokenBaru: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -83,6 +87,7 @@ vi.mock("@/lib/whatsapp", () => ({
   sendPembayaranTahap2DiterimaWhatsapp: mockWaTahap2,
   sendKelulusanWhatsapp: mockWaLulus,
   sendPendaftaranDitolakWhatsapp: mockWaDitolak,
+  sendTokenBaruWhatsapp: mockWaTokenBaru,
 }));
 
 vi.mock("@/lib/email", () => ({
@@ -94,12 +99,14 @@ vi.mock("@/lib/email-ppdb-tahap", () => ({
   sendPembayaranTahap1DiterimaEmail: mockEmailTahap1,
   sendPembayaranTahap2DiterimaEmail: mockEmailTahap2,
   sendKelulusanEmail: mockEmailLulus,
+  sendTokenBaruEmail: mockEmailTokenBaru,
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import {
   kirimUlangTagihanPembayaran,
+  terbitkanTokenBaruPendaftaran,
   tetapkanKelulusan,
   verifikasiPembayaranTahap1,
   verifikasiPembayaranTahap2,
@@ -215,6 +222,8 @@ beforeEach(() => {
   mockEmailDitolak.mockResolvedValue({ success: true });
   mockWaTagihanTahap1.mockResolvedValue({ success: true });
   mockEmailTagihanTahap1.mockResolvedValue({ success: true });
+  mockWaTokenBaru.mockResolvedValue({ success: true });
+  mockEmailTokenBaru.mockResolvedValue({ success: true });
   mockVerifikasiPendaftaran.mockResolvedValue({
     success: true,
     message: "Pendaftaran diterima",
@@ -665,5 +674,97 @@ describe("kirimUlangTagihanPembayaran", () => {
 
     expect(hasil.success).toBe(false);
     expect(mockWaLulus).not.toHaveBeenCalled();
+  });
+});
+
+describe("terbitkanTokenBaruPendaftaran", () => {
+  it("menyimpan hash token baru (bukan plaintext), expiry 90 hari, dan mengirim token ke wali", async () => {
+    pakaiPendaftaran();
+    const sebelum = Date.now();
+
+    const hasil = await terbitkanTokenBaruPendaftaran({ pendaftaranId: "pend-1" });
+
+    expect(hasil.success).toBe(true);
+    expect(mockPendaftaranUpdate).toHaveBeenCalledOnce();
+    const data = mockPendaftaranUpdate.mock.calls[0][0].data as {
+      tokenAksesHash: string;
+      tokenAksesExpiraAt: Date;
+    };
+    expect(data.tokenAksesHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(data.tokenAksesExpiraAt.getTime()).toBeGreaterThanOrEqual(
+      sebelum + 89 * 24 * 60 * 60 * 1000
+    );
+    expect(data.tokenAksesExpiraAt.getTime()).toBeLessThanOrEqual(
+      Date.now() + 91 * 24 * 60 * 60 * 1000
+    );
+    expect(mockWaTokenBaru).toHaveBeenCalledOnce();
+    expect(mockEmailTokenBaru).toHaveBeenCalledOnce();
+    // Token plaintext hanya boleh ke wali lewat sender; tidak boleh bocor ke hasil untuk client.
+    const tokenKeWali = (
+      mockWaTokenBaru.mock.calls[0][0] as { tokenBaru: string }
+    ).tokenBaru;
+    expect(tokenKeWali).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+    expect(hasil.message).not.toContain(tokenKeWali);
+    expect(hasil.message).not.toContain(data.tokenAksesHash);
+    // Hash yang disimpan harus hash dari token yang dikirim ke wali.
+    const { createHash } = await import("crypto");
+    expect(data.tokenAksesHash).toBe(
+      createHash("sha256").update(tokenKeWali, "utf8").digest("hex")
+    );
+  });
+
+  it("menolak menerbitkan token untuk pendaftaran final DITERIMA/DITOLAK", async () => {
+    pakaiPendaftaran({ status: "DITERIMA", statusKelulusan: "LULUS" });
+    const hasilDiterima = await terbitkanTokenBaruPendaftaran({
+      pendaftaranId: "pend-1",
+    });
+    expect(hasilDiterima.success).toBe(false);
+    expect(mockPendaftaranUpdate).not.toHaveBeenCalled();
+    expect(mockWaTokenBaru).not.toHaveBeenCalled();
+    expect(mockEmailTokenBaru).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    mockRequireGuruAdmin.mockResolvedValue({
+      id: "admin-2",
+      role: "SUPER_ADMIN",
+      isAdmin: true,
+    });
+    pakaiPendaftaran({ status: "DITOLAK" });
+    const hasilDitolak = await terbitkanTokenBaruPendaftaran({
+      pendaftaranId: "pend-1",
+    });
+    expect(hasilDitolak.success).toBe(false);
+    expect(mockPendaftaranUpdate).not.toHaveBeenCalled();
+    expect(mockWaTokenBaru).not.toHaveBeenCalled();
+    expect(mockEmailTokenBaru).not.toHaveBeenCalled();
+  });
+
+  it("mengembalikan gagal bila pengiriman ke wali gagal, agar admin menekan tombol lagi", async () => {
+    pakaiPendaftaran();
+    mockKirimWali.mockResolvedValueOnce({
+      terkirim: false,
+      kanal: null,
+      kanalTerkirim: [],
+      hasil: {},
+      error: "provider down",
+    });
+
+    const hasil = await terbitkanTokenBaruPendaftaran({ pendaftaranId: "pend-1" });
+
+    expect(hasil.success).toBe(false);
+    expect(hasil.message).toContain("Tekan tombol Terbitkan Token Baru lagi");
+    expect(mockPendaftaranUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("gagal aman bila bukan admin akademik (requireGuruAdmin menolak)", async () => {
+    pakaiPendaftaran();
+    mockRequireGuruAdmin.mockRejectedValueOnce(new Error("Akses ditolak"));
+
+    const hasil = await terbitkanTokenBaruPendaftaran({ pendaftaranId: "pend-1" });
+
+    expect(hasil.success).toBe(false);
+    expect(mockPendaftaranUpdate).not.toHaveBeenCalled();
+    expect(mockWaTokenBaru).not.toHaveBeenCalled();
+    expect(mockEmailTokenBaru).not.toHaveBeenCalled();
   });
 });

@@ -865,3 +865,56 @@ export async function sendPembayaranTahap2DiterimaWhatsapp(params: {
     message: buildPembayaranTahap2DiterimaWhatsapp(rest),
   })
 }
+
+/** Token akses pendaftaran diterbitkan ulang oleh panitia. Token lama langsung tidak berlaku. */
+export function buildTokenBaruWhatsapp(params: {
+  namaOrangTua: string
+  namaSiswa: string
+  nomorPendaftaran: string
+  tokenBaru: string
+  kontakWa: string
+}): string {
+  const waAdmin = params.kontakWa.replace(/\D/g, "")
+  const url = `${getBaseUrl()}/pendaftaran/sukses?nomor=${encodeURIComponent(
+    params.nomorPendaftaran
+  )}`
+  return [
+    "Assalamu'alaikum, Bapak/Ibu *" + params.namaOrangTua + "*.",
+    "",
+    `Panitia menerbitkan *token akses baru* untuk pendaftaran *${params.namaSiswa}*.`,
+    `Nomor pendaftaran: *${params.nomorPendaftaran}*`,
+    "",
+    "Token akses baru:",
+    `*${params.tokenBaru}*`,
+    "",
+    "PERINGATAN: token akses lama *tidak berlaku lagi*. Gunakan token baru ini untuk mengunggah bukti pembayaran dan dokumen pendaftaran.",
+    "Token ini berlaku 90 hari sejak diterbitkan.",
+    "",
+    "Buka halaman berikut, masukkan nomor pendaftaran dan token baru, lalu unggah berkasnya:",
+    url,
+    "",
+    "Jaga kerahasiaan token ini. Jangan bagikan kepada siapa pun selain keluarga.",
+    `Butuh bantuan? Chat admin: https://wa.me/${waAdmin}`,
+    "",
+    "Wassalamu'alaikum.",
+    "— Panitia PPDB Anshorussunnah",
+  ].join("\n")
+}
+
+export async function sendTokenBaruWhatsapp(params: {
+  noHpOrangTua: string
+  namaOrangTua: string
+  namaSiswa: string
+  nomorPendaftaran: string
+  tokenBaru: string
+  kontakWa: string
+  waktuTerbit: Date
+}) {
+  const { noHpOrangTua, waktuTerbit, ...rest } = params
+  return sendWhatsapp({
+    target: noHpOrangTua,
+    // Satu key per penerbitan: token baru selalu unik, jadi tidak pernah ter-dedupe.
+    idempotencyKey: `wa-token-baru:${params.nomorPendaftaran}:${waktuTerbit.getTime()}`,
+    message: buildTokenBaruWhatsapp(rest),
+  })
+}

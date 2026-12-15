@@ -19,6 +19,7 @@ import {
   verifikasiPembayaranTahap2,
   tetapkanKelulusan,
   kirimUlangTagihanPembayaran,
+  terbitkanTokenBaruPendaftaran,
 } from "@/actions/verifikasi-tahap";
 import {
   METODE_KONFIRMASI,
@@ -82,6 +83,7 @@ import {
   PhoneCall,
   UserCheck,
   Send,
+  KeyRound,
 } from "lucide-react";
 import type { PendaftaranClient } from "@/lib/serialize-pendaftaran";
 
@@ -455,6 +457,8 @@ export default function VerifikasiPendaftaranPage() {
   const [isMemprosesKonfirmasi, setIsMemprosesKonfirmasi] =
     React.useState(false);
   const [isApproveConfirmOpen, setIsApproveConfirmOpen] = React.useState(false);
+  const [isTokenBaruConfirmOpen, setIsTokenBaruConfirmOpen] =
+    React.useState(false);
   const [processing, setProcessing] = React.useState(false);
   // Catatan bersama untuk panel dua tahap: alasan penolakan bukti, catatan
   // kelulusan, atau alasan tidak lulus.
@@ -692,6 +696,31 @@ export default function VerifikasiPendaftaranPage() {
       toast({
         title: "Error",
         description: "Gagal mengirim ulang tagihan. Silakan coba lagi.",
+        variant: "destructive" as never,
+      });
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleTerbitkanTokenBaru = async () => {
+    if (!detailData) return;
+    setProcessing(true);
+    try {
+      const result = await terbitkanTokenBaruPendaftaran({
+        pendaftaranId: detailData.pendaftaran.id,
+      });
+      toast({
+        title: result.success ? "Token Baru Diterbitkan" : "Gagal",
+        description: result.message,
+        variant: result.success ? undefined : ("destructive" as never),
+      });
+      if (result.success) setIsTokenBaruConfirmOpen(false);
+    } catch (error) {
+      console.error("Error saat menerbitkan token baru:", error);
+      toast({
+        title: "Error",
+        description: "Gagal menerbitkan token baru. Silakan coba lagi.",
         variant: "destructive" as never,
       });
     } finally {
@@ -1686,6 +1715,20 @@ export default function VerifikasiPendaftaranPage() {
                       )}
                       Kirim Pengingat WhatsApp
                     </Button>
+                    {/* Reset token akses: justru paling sering dibutuhkan di
+                        tahap ini — wali belum bisa upload bukti tanpa token. */}
+                    {bolehTetapkanKelulusan && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setIsTokenBaruConfirmOpen(true)}
+                        disabled={processing}
+                        className="rounded-xl min-h-[44px] text-xs font-bold"
+                      >
+                        <KeyRound className="h-4 w-4 mr-1.5" />
+                        Terbitkan Token Baru
+                      </Button>
+                    )}
                   </>
                 ) : detailData?.pendaftaran.status === "MENUNGGU_VERIFIKASI" ? (
                   <>
@@ -1832,6 +1875,20 @@ export default function VerifikasiPendaftaranPage() {
                           <Send className="h-4 w-4 mr-1.5" />
                           Kirim Ulang Notifikasi Pembayaran
                         </Button>
+                        {/* Reset token akses: hanya admin akademik. Token lama
+                            langsung tidak berlaku; token baru dikirim ke wali. */}
+                        {bolehTetapkanKelulusan && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setIsTokenBaruConfirmOpen(true)}
+                            disabled={processing}
+                            className="rounded-xl min-h-[40px] text-xs font-bold"
+                          >
+                            <KeyRound className="h-4 w-4 mr-1.5" />
+                            Terbitkan Token Baru
+                          </Button>
+                        )}
                       </div>
                     </div>
 
@@ -2046,6 +2103,22 @@ export default function VerifikasiPendaftaranPage() {
         variant="default"
         isLoading={processing}
         onConfirm={handleApprove}
+      />
+
+      {/* Dialog Terbitkan Token Baru */}
+      <ConfirmDialog
+        open={isTokenBaruConfirmOpen}
+        onOpenChange={setIsTokenBaruConfirmOpen}
+        title="Terbitkan Token Baru?"
+        description={
+          "Token akses pendaftaran " +
+          (pendaftar?.namaLengkap || "") +
+          " akan diganti. Token lama langsung tidak berlaku. Token baru dikirim ke wali lewat WhatsApp/email."
+        }
+        confirmText="Ya, Terbitkan Token Baru"
+        variant="warning"
+        isLoading={processing}
+        onConfirm={handleTerbitkanTokenBaru}
       />
 
       {/* ===================================================================== */}

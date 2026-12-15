@@ -45,6 +45,7 @@ import {
   sendPembayaranTahap1DiterimaWhatsapp,
   sendPembayaranTahap2DiterimaWhatsapp,
   sendPendaftaranDitolakWhatsapp,
+  sendTokenBaruWhatsapp,
 } from "@/lib/whatsapp"
 import {
   sendPendaftaranBerhasilEmail,
@@ -54,10 +55,16 @@ import {
   sendKelulusanEmail,
   sendPembayaranTahap1DiterimaEmail,
   sendPembayaranTahap2DiterimaEmail,
+  sendTokenBaruEmail,
 } from "@/lib/email-ppdb-tahap"
 import { verifikasiPendaftaran } from "./verifikasi"
 import type { ActionResponse } from "@/types"
 import { revalidatePath } from "next/cache"
+import { nanoid } from "nanoid"
+import {
+  hashTokenAkses,
+  hitungTokenAksesExpiraAt,
+} from "@/lib/pendaftaran-token"
 
 type Tahap = "TAHAP_1" | "TAHAP_2"
 
@@ -778,6 +785,115 @@ export async function kirimUlangTagihanPembayaran(payload: {
   }
 }
 
+/**
+ * Terbitkan token akses pendaftaran BARU untuk wali.
+ *
+ * Dipakai bila token lama hilang/rusak/kedaluwarsa: token lama langsung
+ * tidak berlaku begitu hash baru tersimpan, dan token baru dikirim ke wali
+ * lewat WhatsApp/email. Hanya admin akademik (requireGuruAdmin).
+ *
+ * Keamanan: token plaintext TIDAK pernah dikembalikan ke client dan tidak
+ * dicatat di log. Yang tersimpan hanya SHA-256-nya, sama seperti pembuatan
+ * pendaftaran. Bila pengiriman gagal, admin diminta menekan tombol lagi
+ * (penerbitan berikutnya membuat token lain dan menggantikan yang ini).
+ */
+export async function terbitkanTokenBaruPendaftaran(payload: {
+  pendaftaranId: string
+}): Promise<ActionResponse> {
+  // Token plaintext hanya hidup di scope fungsi ini: dipakai untuk hash dan
+  // pesan ke wali, lalu dibuang. Jangan taruh di return value / log.
+  let tokenBaru: string | null = null
+  let waktuTerbit: Date | null = null
+  try {
+    await requireGuruAdmin()
+
+    const p = await prisma.pendaftaran.findUnique({
+      where: { id: payload.pendaftaranId, deleted_at: null },
+      select: pilihPendaftaran,
+    })
+    if (!p) {
+      return { success: false, message: "Data pendaftaran tidak ditemukan" }
+    }
+    if (p.status === "DITERIMA" || p.status === "DITOLAK") {
+      return {
+        success: false,
+        message: `Pendaftaran ${p.nomorPendaftaran} sudah ${p.status} (final); token akses tidak dapat diterbitkan ulang.`,
+      }
+    }
+
+    // tokenAksesHash @unique: tabrakan hash nyaris mustahil (~192 bit),
+    // tapi bila terjadi (P2002) coba sekali lagi dengan token segar.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      tokenBaru = nanoid(32)
+      waktuTerbit = new Date()
+      try {
+        await prisma.pendaftaran.update({
+          where: { id: p.id },
+          data: {
+            tokenAksesHash: hashTokenAkses(tokenBaru),
+            tokenAksesExpiraAt: hitungTokenAksesExpiraAt(waktuTerbit),
+          },
+          select: { id: true },
+        })
+        break
+      } catch (error) {
+        const kode =
+          error instanceof Prisma.PrismaClientKnownRequestError
+            ? error.code
+            : null
+        if (kode === "P2002" && attempt === 0) continue
+        throw error
+      }
+    }
+    if (!tokenBaru || !waktuTerbit) {
+      return {
+        success: false,
+        message: "Gagal menerbitkan token baru. Silakan coba lagi.",
+      }
+    }
+
+    revalidatePath("/dashboard/verifikasi-pendaftaran")
+
+    const hasilNotif = await kirimNotifikasiTokenBaru(p, tokenBaru, waktuTerbit)
+    const tokenDikirim = tokenBaru
+    tokenBaru = null
+    void tokenDikirim
+
+    if (!hasilNotif.terkirim) {
+      return {
+        success: false,
+        message:
+          `Token baru ${p.nomorPendaftaran} sudah tersimpan, tetapi pengiriman ke wali GAGAL${hasilNotif.error ? ` (${hasilNotif.error})` : ""}.` +
+          " Token lama sudah tidak berlaku. Tekan tombol Terbitkan Token Baru lagi agar token berikutnya terkirim ke wali.",
+      }
+    }
+
+    return {
+      success: true,
+      message:
+        `Token akses baru ${p.nomorPendaftaran} diterbitkan (berlaku 90 hari); token lama tidak berlaku lagi.` +
+        ringkasNotifikasi(hasilNotif),
+    }
+  } catch (error: unknown) {
+    // Jangan log error mentah: payload Prisma bisa memuat tokenAksesHash/data baru.
+    const kode =
+      error instanceof Prisma.PrismaClientKnownRequestError ? error.code : null
+    console.error(
+      "Error terbitkanTokenBaruPendaftaran:",
+      kode ? `Prisma error ${kode}` : "error non-Prisma (detail tidak dicatat)"
+    )
+    return {
+      success: false,
+      message: toUserFriendlyError(
+        error,
+        "Gagal menerbitkan token baru. Silakan coba lagi."
+      ),
+    }
+  } finally {
+    tokenBaru = null
+  }
+}
+
 // ============================================================
 // Notifikasi (selalu setelah transaksi; kegagalan tidak membatalkan status)
 // ============================================================
@@ -981,6 +1097,45 @@ async function kirimNotifikasiTahap2Diterima(
               namaKontakWa: REKENING_PPDB_DEFAULT.namaKontakWa,
               buktiId,
               akunSudahDibuat: true,
+            })
+        : undefined,
+    })
+  )
+}
+
+async function kirimNotifikasiTokenBaru(
+  p: NonNullable<PendaftaranNotif>,
+  tokenBaru: string,
+  waktuTerbit: Date
+): Promise<HasilNotifikasi> {
+  const { noHp, email, kontakWa } = kontakWali(p)
+  return amanKirim(`token baru ${p.nomorPendaftaran}`, () =>
+    kirimNotifikasiWali({
+      noHp,
+      email,
+      kirimWhatsapp: noHp
+        ? () =>
+            sendTokenBaruWhatsapp({
+              noHpOrangTua: noHp,
+              namaOrangTua: p.namaOrangTua,
+              namaSiswa: p.namaLengkap,
+              nomorPendaftaran: p.nomorPendaftaran,
+              tokenBaru,
+              kontakWa,
+              waktuTerbit,
+            })
+        : undefined,
+      kirimEmail: email
+        ? () =>
+            sendTokenBaruEmail({
+              namaOrangTua: p.namaOrangTua,
+              emailOrangTua: email,
+              namaSiswa: p.namaLengkap,
+              nomorPendaftaran: p.nomorPendaftaran,
+              tokenBaru,
+              kontakWa,
+              namaKontakWa: REKENING_PPDB_DEFAULT.namaKontakWa,
+              waktuTerbit,
             })
         : undefined,
     })
