@@ -4,9 +4,13 @@ name: Deploy ke VPS
 # Migrasi database TIDAK dijalankan otomatis oleh workflow ini — lihat
 # docs/PLAN_MIGRASI_VPS.md (prosedur manual + staging lebih dulu).
 
+# Deploy ke VPS — hanya manual (workflow_dispatch).
+# Deploy produksi dilakukan manual lewat skrip di server, BUKAN otomatis
+# dari push: workflow ini gagal karena secret SSH belum diisi dan layout
+# server tidak sama dengan asumsi di bawah. Jangan aktifkan trigger push
+# sebelum secret SSH/BUILD_* diisi dan layout server disamakan; jalankan
+# workflow ini manual dari tab Actions bila perlu (atau pakai skrip server).
 on:
-  push:
-    branches: [master, main]
   workflow_dispatch:
 
 concurrency:
